@@ -4,32 +4,512 @@
 [ext_resource type="PackedScene" uid="uid://btp0xipo3e3jg" path="res://Blender/ExportedModels/Vehicles/Aircraft/F-5E.glb" id="2_hc548"]
 [ext_resource type="Script" uid="uid://bcqryrr4bjgee" path="res://src/shared/components/JetEngine.cs" id="3_0vnvx"]
 [ext_resource type="Script" uid="uid://dktjasqgiw32s" path="res://src/shared/components/ComponentStats.cs" id="4_stats"]
+[ext_resource type="Script" uid="uid://cfit4w4c6v56" path="res://src/shared/components/Airfoil.cs" id="5_piibp"]
+[ext_resource type="Script" uid="uid://720pt2r1sr70" path="res://src/shared/components/AirfoilPolar.cs" id="6_j7pfi"]
+[ext_resource type="Script" uid="uid://xbv08o612bbr" path="res://src/shared/components/AirfoilControlSurface.cs" id="7_j7pfi"]
+[ext_resource type="Script" uid="uid://bry7wi3sgg024" path="res://src/shared/components/Pilot.cs" id="8_vmp28"]
+[ext_resource type="Script" uid="uid://c4yex6k2bxdjx" path="res://src/shared/components/CenterOfMass.cs" id="9_com"]
+[ext_resource type="Texture2D" uid="uid://bfct8hh1cx2w8" path="res://assets/hud/crosshair.png" id="9_o06fr"]
+[ext_resource type="Texture2D" uid="uid://tw814cj84gum" path="res://assets/hud/heading.png" id="10_7btnl"]
+[ext_resource type="Script" uid="uid://bqkfq28sk67d1" path="res://src/shared/components/Hardpoint.cs" id="10_cu2eh"]
+[ext_resource type="Script" uid="uid://b4l7svreb0y4q" path="res://src/shared/components/WeaponSystem.cs" id="11_wsys"]
+[ext_resource type="Script" uid="uid://d6si0s8fgrtr" path="res://src/shared/components/WeaponDef.cs" id="12_wdef"]
+[ext_resource type="Script" uid="uid://b75fbjwjg57ld" path="res://src/shared/components/Gun.cs" id="13_gun"]
 
 [sub_resource type="Resource" id="Resource_5ruah"]
 script = ExtResource("4_stats")
-Kind = 2
+Kind = 3
 Label = "J79-Turbojet"
-Mass = 800.0
-MaxThrust = 40000.0
+Mass = 400.0
+MaxThrust = 29000.0
 FuelFlowPerSec = 0.5
 FuelCapacity = 2000.0
 Blades = 0
 metadata/_custom_type_script = "uid://dktjasqgiw32s"
 
 [sub_resource type="BoxShape3D" id="col_shape"]
-size = Vector3(18, 3, 8)
+size = Vector3(18, 3, 1.5891113)
 
-[node name="F5E" unique_id=1059067220 instance=ExtResource("1_airplane")]
+[sub_resource type="Curve" id="Curve_vmp28"]
+_limits = [0.0, 0.5, -15.0, 25.0]
+_data = [Vector2(-15, 0.095), 0.0, 0.0, 0, 0, Vector2(-10, 0.048), 0.0, 0.0, 0, 0, Vector2(-5, 0.023), 0.0, 0.0, 0, 0, Vector2(0, 0.022), 0.0, 0.0, 0, 0, Vector2(5, 0.042), 0.0, 0.0, 0, 0, Vector2(10, 0.084), 0.0, 0.0, 0, 0, Vector2(13, 0.12), 0.0, 0.0, 0, 0, Vector2(15, 0.13), 0.0, 0.0, 0, 0, Vector2(18, 0.22), 0.0, 0.0, 0, 0, Vector2(22, 0.28), 0.0, 0.0, 0, 0, Vector2(25, 0.3), 0.0, 0.0, 0, 0]
+point_count = 11
 
-[node name="F-5E" parent="." index="1" unique_id=964380996 instance=ExtResource("2_hc548")]
+[sub_resource type="Curve" id="Curve_0t55w"]
+_limits = [-1.5, 2.0, -15.0, 25.0]
+_data = [Vector2(-15, -1.28), 0.0, 0.0, 0, 0, Vector2(-10, -0.8), 0.0, 0.0, 0, 0, Vector2(-5, -0.3), 0.0, 0.0, 0, 0, Vector2(0, 0.2), 0.0, 0.0, 0, 0, Vector2(5, 0.7), 0.0, 0.0, 0, 0, Vector2(10, 1.2), 0.0, 0.0, 0, 0, Vector2(13, 1.49), 0.0, 0.0, 0, 0, Vector2(15, 1.55), 0.0, 0.0, 0, 0, Vector2(18, 1.1), 0.0, 0.0, 0, 0, Vector2(22, 0.75), 0.0, 0.0, 0, 0, Vector2(25, 0.55), 0.0, 0.0, 0, 0]
+point_count = 11
 
-[node name="JetEngine" type="Node3D" parent="." index="2" unique_id=39027515]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.427141, 0, 0)
+[sub_resource type="Resource" id="Resource_cu2eh"]
+script = ExtResource("6_j7pfi")
+ClCurve = SubResource("Curve_0t55w")
+CdCurve = SubResource("Curve_vmp28")
+
+[sub_resource type="Resource" id="Resource_o06fr"]
+script = ExtResource("7_j7pfi")
+Label = "Aileron (left wing)"
+Kind = 2
+ChordStart = 0.0
+ChordEnd = 0.3
+SpanStart = 0.5
+MinDeflectionDeg = -25.0
+PilotAxis = 2
+metadata/_custom_type_script = "uid://xbv08o612bbr"
+
+[sub_resource type="Resource" id="Resource_v437j"]
+script = ExtResource("4_stats")
+Kind = 1
+Label = "Wing"
+Mass = 300.0
+Area = 10.0
+AspectRatio = 5.0
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_piibp"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_j7pfi"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_vmp28"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_0t55w"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_cu2eh"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_v437j"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_b43ro"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_rw1j2"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="Curve" id="Curve_j7pfi"]
+_limits = [0.0, 0.5, -15.0, 25.0]
+_data = [Vector2(-15, 0.095), 0.0, 0.0, 0, 0, Vector2(-10, 0.048), 0.0, 0.0, 0, 0, Vector2(-5, 0.023), 0.0, 0.0, 0, 0, Vector2(0, 0.022), 0.0, 0.0, 0, 0, Vector2(5, 0.042), 0.0, 0.0, 0, 0, Vector2(10, 0.084), 0.0, 0.0, 0, 0, Vector2(13, 0.12), 0.0, 0.0, 0, 0, Vector2(15, 0.13), 0.0, 0.0, 0, 0, Vector2(18, 0.22), 0.0, 0.0, 0, 0, Vector2(22, 0.28), 0.0, 0.0, 0, 0, Vector2(25, 0.3), 0.0, 0.0, 0, 0]
+point_count = 11
+
+[sub_resource type="Curve" id="Curve_cu2eh"]
+_limits = [-1.5, 2.0, -15.0, 25.0]
+_data = [Vector2(-15, -1.28), 0.0, 0.0, 0, 0, Vector2(-10, -0.8), 0.0, 0.0, 0, 0, Vector2(-5, -0.3), 0.0, 0.0, 0, 0, Vector2(0, 0.2), 0.0, 0.0, 0, 0, Vector2(5, 0.7), 0.0, 0.0, 0, 0, Vector2(10, 1.2), 0.0, 0.0, 0, 0, Vector2(13, 1.49), 0.0, 0.0, 0, 0, Vector2(15, 1.55), 0.0, 0.0, 0, 0, Vector2(18, 1.1), 0.0, 0.0, 0, 0, Vector2(22, 0.75), 0.0, 0.0, 0, 0, Vector2(25, 0.55), 0.0, 0.0, 0, 0]
+point_count = 11
+
+[sub_resource type="Resource" id="Resource_b43ro"]
+script = ExtResource("6_j7pfi")
+ClCurve = SubResource("Curve_cu2eh")
+CdCurve = SubResource("Curve_j7pfi")
+
+[sub_resource type="Resource" id="Resource_j7pfi"]
+script = ExtResource("7_j7pfi")
+Label = "Elevator"
+Kind = 3
+ChordStart = 0.0
+ServoRateDegPerSec = 180.0
+PilotAxis = 1
+EffectSign = -1.0
+VisualSign = -1.0
+metadata/_custom_type_script = "uid://xbv08o612bbr"
+
+[sub_resource type="Resource" id="Resource_rw1j2"]
+script = ExtResource("4_stats")
+Kind = 1
+Label = "Tailplane"
+Mass = 300.0
+Area = 10.0
+AspectRatio = 5.0
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_o06fr"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_7btnl"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_6lihf"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_74jjh"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_4k5bj"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_bg82f"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_wgkc5"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_pti37"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="Curve" id="Curve_7btnl"]
+_limits = [0.0, 1.0, 0.0, 1024.0]
+_data = [Vector2(0, 0.9999999), 0.0, 4.2088795e-05, 0, 0, Vector2(1024, 1), 4.9056933e-05, 0.0, 0, 0]
+point_count = 2
+metadata/_snap_count = 2
+
+[sub_resource type="Resource" id="Resource_0t55w"]
+script = ExtResource("4_stats")
+
+[sub_resource type="Curve" id="Curve_v437j"]
+_limits = [0.0, 0.5, -15.0, 25.0]
+_data = [Vector2(-15, 0.22), 0.0, 0.0, 0, 0, Vector2(-10, 0.13), 0.0, 0.0, 0, 0, Vector2(-5, 0.042), 0.0, 0.0, 0, 0, Vector2(0, 0.022), 0.0, 0.0, 0, 0, Vector2(5, 0.042), 0.0, 0.0, 0, 0, Vector2(10, 0.13), 0.0, 0.0, 0, 0, Vector2(13, 0.22), 0.0, 0.0, 0, 0, Vector2(15, 0.3), 0.0, 0.0, 0, 0, Vector2(18, 0.5), 0.0, 0.0, 0, 0, Vector2(22, 0.75), 0.0, 0.0, 0, 0, Vector2(25, 1), 0.0, 0.0, 0, 0]
+point_count = 11
+
+[sub_resource type="Curve" id="Curve_b43ro"]
+_limits = [-1.5, 2.0, -15.0, 25.0]
+_data = [Vector2(-15, -1.28), 0.0, 0.0, 0, 0, Vector2(-10, -0.8), 0.0, 0.0, 0, 0, Vector2(-5, -0.3), 0.0, 0.0, 0, 0, Vector2(0, 0), 0.0, 0.0, 0, 0, Vector2(5, 0.3), 0.0, 0.0, 0, 0, Vector2(10, 0.8), 0.0, 0.0, 0, 0, Vector2(13, 1.1), 0.0, 0.0, 0, 0, Vector2(15, 1.28), 0.0, 0.0, 0, 0, Vector2(18, 1.1), 0.0, 0.0, 0, 0, Vector2(22, 0.75), 0.0, 0.0, 0, 0, Vector2(25, 0.55), 0.0, 0.0, 0, 0]
+point_count = 11
+
+[sub_resource type="Resource" id="Resource_7btnl"]
+script = ExtResource("6_j7pfi")
+ClCurve = SubResource("Curve_b43ro")
+CdCurve = SubResource("Curve_v437j")
+
+[sub_resource type="Resource" id="Resource_vmp28"]
+script = ExtResource("7_j7pfi")
+Kind = 4
+ChordStart = 0.0
+ChordEnd = 0.2
+MinDeflectionDeg = -25.0
+ServoRateDegPerSec = 250.0
+PilotAxis = 3
+EffectSign = -1.0
+metadata/_custom_type_script = "uid://xbv08o612bbr"
+
+[sub_resource type="Resource" id="Resource_6lihf"]
+script = ExtResource("4_stats")
+Kind = 1
+Label = "Fuselage"
+Mass = 400.0
+Area = 10.0
+AspectRatio = 5.0
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_74jjh"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_4k5bj"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_bg82f"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_wgkc5"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_pti37"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_8wgoa"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_j5hpn"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_kh64x"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="Resource" id="Resource_74jjh"]
+script = ExtResource("4_stats")
+
+[sub_resource type="Resource" id="Resource_NoseGun"]
+script = ExtResource("4_stats")
+Kind = 8
+Label = "M61 Vulcan"
+Mass = 100.0
+FireRate = 60.0
+Damage = 5.0
+Range = 1500.0
+BulletSpeed = 1030.0
+
+[sub_resource type="Resource" id="WeaponDef_M61"]
+script = ExtResource("12_wdef")
+Name = "M61 Vulcan"
+FireRate = 60.0
+Damage = 5.0
+BulletSpeed = 1030.0
+Range = 1500.0
+
+[sub_resource type="Resource" id="WeaponDef_AIM9"]
+script = ExtResource("12_wdef")
+Name = "AIM-9 Sidewinder"
+Kind = 2
+Damage = 80.0
+ProjectileSpeed = 800.0
+ProjectileRange = 18000.0
+Ammo = 4
+
+[sub_resource type="Resource" id="WeaponDef_MK82"]
+script = ExtResource("12_wdef")
+Name = "MK-82 bomb"
+Kind = 4
+Damage = 120.0
+Ammo = 2
+
+[sub_resource type="Resource" id="Resource_4k5bj"]
+script = ExtResource("4_stats")
+
+[sub_resource type="Resource" id="Resource_bg82f"]
+script = ExtResource("4_stats")
+
+[node name="F5E" unique_id=1664919905 instance=ExtResource("1_airplane")]
+
+[node name="FlightModel" parent="." index="0" unique_id=771002331]
+BaselineDragCoef = 0.15
+AngularDamping = 2.0
+YawStiffness = 1.0
+YawRateDampingRatio = 3.0
+
+[node name="F-5E" parent="." index="1" unique_id=142024837 instance=ExtResource("2_hc548")]
+
+[node name="JetEngine" type="Node3D" parent="." index="2" unique_id=1119743954]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7.36767, -0.048192143, 0.20561954)
 script = ExtResource("3_0vnvx")
 Stats = SubResource("Resource_5ruah")
 metadata/_custom_type_script = "uid://bcqryrr4bjgee"
 
-[node name="Collider" type="CollisionShape3D" parent="." index="3" unique_id=512001001]
+[node name="Collider" type="CollisionShape3D" parent="." index="3" unique_id=473473201]
+transform = Transform3D(0.8216568, 0, 0, 0, 0.4871019, 0, 0, 0, 1, 0, 0.30384326, 0)
 shape = SubResource("col_shape")
+debug_fill = false
+
+[node name="Wing_R" type="Node3D" parent="." index="4" unique_id=699459612]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 3)
+script = ExtResource("5_piibp")
+Polar = SubResource("Resource_cu2eh")
+Surfaces = [SubResource("Resource_o06fr")]
+Label = "Wing"
+Stats = SubResource("Resource_v437j")
+metadata/_custom_type_script = "uid://cfit4w4c6v56"
+
+[node name="Corner0" type="MeshInstance3D" parent="Wing_R" index="0" unique_id=563267348]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, -0.3478886, -2.25)
+material_override = SubResource("StandardMaterial3D_piibp")
+mesh = SubResource("SphereMesh_j7pfi")
+
+[node name="Corner1" type="MeshInstance3D" parent="Wing_R" index="1" unique_id=50538921]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.29875946, -0.3478886, -2.25)
+material_override = SubResource("StandardMaterial3D_vmp28")
+mesh = SubResource("SphereMesh_0t55w")
+
+[node name="Corner2" type="MeshInstance3D" parent="Wing_R" index="2" unique_id=1384845109]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.8377867, -0.3478886, 0.99303293)
+material_override = SubResource("StandardMaterial3D_cu2eh")
+mesh = SubResource("SphereMesh_v437j")
+
+[node name="Corner3" type="MeshInstance3D" parent="Wing_R" index="3" unique_id=171811412]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.5942624, -0.3478886, 0.99581957)
+material_override = SubResource("StandardMaterial3D_b43ro")
+mesh = SubResource("SphereMesh_rw1j2")
+
+[node name="H_Stab_R" type="Node3D" parent="." index="5" unique_id=1794903211]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6.186324, -0.27941835, 0.629209)
+script = ExtResource("5_piibp")
+Polar = SubResource("Resource_b43ro")
+Surfaces = [SubResource("Resource_j7pfi")]
+Label = "Tailplane"
+Stats = SubResource("Resource_rw1j2")
+metadata/_custom_type_script = "uid://cfit4w4c6v56"
+
+[node name="Corner0" type="MeshInstance3D" parent="H_Stab_R" index="0" unique_id=1395973253]
+material_override = SubResource("StandardMaterial3D_o06fr")
+mesh = SubResource("SphereMesh_7btnl")
+
+[node name="Corner1" type="MeshInstance3D" parent="H_Stab_R" index="1" unique_id=441024340]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.7749319, 0, 0.1384418)
+material_override = SubResource("StandardMaterial3D_6lihf")
+mesh = SubResource("SphereMesh_74jjh")
+
+[node name="Corner2" type="MeshInstance3D" parent="H_Stab_R" index="2" unique_id=1981819777]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.70211744, 0, 1.7481914)
+material_override = SubResource("StandardMaterial3D_4k5bj")
+mesh = SubResource("SphereMesh_bg82f")
+
+[node name="Corner3" type="MeshInstance3D" parent="H_Stab_R" index="3" unique_id=499686605]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.07575512, 0, 1.7424998)
+material_override = SubResource("StandardMaterial3D_wgkc5")
+mesh = SubResource("SphereMesh_pti37")
+
+[node name="JetEngine_mirror" type="Node3D" parent="." index="6" unique_id=1643982930]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, -1, -7.36767, -0.048192143, -0.20561954)
+script = ExtResource("3_0vnvx")
+Stats = SubResource("Resource_5ruah")
+metadata/_custom_type_script = "uid://bcqryrr4bjgee"
+
+[node name="H_Stab_R_mirror" type="Node3D" parent="." index="7" unique_id=1317985662]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, -1, -6.186324, -0.27941835, -0.629209)
+script = ExtResource("5_piibp")
+Polar = SubResource("Resource_b43ro")
+Surfaces = [SubResource("Resource_j7pfi")]
+Label = "Tailplane"
+Stats = SubResource("Resource_rw1j2")
+metadata/_custom_type_script = "uid://cfit4w4c6v56"
+
+[node name="Corner0" type="MeshInstance3D" parent="H_Stab_R_mirror" index="0" unique_id=1974796867]
+material_override = SubResource("StandardMaterial3D_o06fr")
+mesh = SubResource("SphereMesh_7btnl")
+
+[node name="Corner1" type="MeshInstance3D" parent="H_Stab_R_mirror" index="1" unique_id=675330192]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.7749319, 0, 0.1384418)
+material_override = SubResource("StandardMaterial3D_6lihf")
+mesh = SubResource("SphereMesh_74jjh")
+
+[node name="Corner2" type="MeshInstance3D" parent="H_Stab_R_mirror" index="2" unique_id=1189177405]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.70211744, 0, 1.7481914)
+material_override = SubResource("StandardMaterial3D_4k5bj")
+mesh = SubResource("SphereMesh_bg82f")
+
+[node name="Corner3" type="MeshInstance3D" parent="H_Stab_R_mirror" index="3" unique_id=537067384]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.07575512, 0, 1.7424998)
+material_override = SubResource("StandardMaterial3D_wgkc5")
+mesh = SubResource("SphereMesh_pti37")
+
+[node name="Pilot" type="Node3D" parent="." index="8" unique_id=1463220739]
+script = ExtResource("8_vmp28")
+PitchKp = 1.2
+PitchKi = 0.35
+RollKp = 0.0
+RollKi = 0.0
+RollKd = 0.0
+YawKp = 0.0
+YawKi = 0.0
+YawKd = 0.0
+MaxCommandDeg = 45.0
+CommandRateDegPerSec = 240.0
+MaxBankDeg = 60.0
+CrosshairTexture = ExtResource("9_o06fr")
+HeadingTexture = ExtResource("10_7btnl")
+CrosshairScale = 0.25
+HeadingScale = 0.25
+PivotUp = 5.0
+ResponseCurve = SubResource("Curve_7btnl")
+Stats = SubResource("Resource_0t55w")
+metadata/_custom_type_script = "uid://bry7wi3sgg024"
+
+[node name="V_Stab" type="Node3D" parent="." index="9" unique_id=134804899]
+transform = Transform3D(1, 0, 0, 0, -4.371139e-08, 1, 0, -1, -4.371139e-08, -6.5, 0, 0)
+script = ExtResource("5_piibp")
+Polar = SubResource("Resource_7btnl")
+Surfaces = [SubResource("Resource_vmp28")]
+Label = "Fuselage"
+Stats = SubResource("Resource_6lihf")
+metadata/_custom_type_script = "uid://cfit4w4c6v56"
+
+[node name="Corner0" type="MeshInstance3D" parent="V_Stab" index="0" unique_id=572616436]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.11424875, 0, 0.3744831)
+material_override = SubResource("StandardMaterial3D_74jjh")
+mesh = SubResource("SphereMesh_4k5bj")
+
+[node name="Corner1" type="MeshInstance3D" parent="V_Stab" index="1" unique_id=1169789298]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.8355412, 0, 0.49331272)
+material_override = SubResource("StandardMaterial3D_bg82f")
+mesh = SubResource("SphereMesh_wgkc5")
+
+[node name="Corner2" type="MeshInstance3D" parent="V_Stab" index="2" unique_id=1329818343]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.3133259, 0, 2.4940782)
+material_override = SubResource("StandardMaterial3D_pti37")
+mesh = SubResource("SphereMesh_8wgoa")
+
+[node name="Corner3" type="MeshInstance3D" parent="V_Stab" index="3" unique_id=1948460220]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.532156, 0, 2.4941826)
+material_override = SubResource("StandardMaterial3D_j5hpn")
+mesh = SubResource("SphereMesh_kh64x")
+
+[node name="CenterOfMass" type="Node3D" parent="." index="10" unique_id=723978843]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.209624, 0, 0)
+script = ExtResource("9_com")
+Stats = SubResource("Resource_74jjh")
+
+[node name="Wing_R_mirror" type="Node3D" parent="." index="11" unique_id=534096664]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, -3)
+script = ExtResource("5_piibp")
+Polar = SubResource("Resource_cu2eh")
+Surfaces = [SubResource("Resource_o06fr")]
+Label = "Wing"
+Stats = SubResource("Resource_v437j")
+metadata/_custom_type_script = "uid://cfit4w4c6v56"
+
+[node name="Corner0" type="MeshInstance3D" parent="Wing_R_mirror" index="0" unique_id=927643360]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, -0.3478886, -2.25)
+material_override = SubResource("StandardMaterial3D_piibp")
+mesh = SubResource("SphereMesh_j7pfi")
+
+[node name="Corner1" type="MeshInstance3D" parent="Wing_R_mirror" index="1" unique_id=1396083954]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.29875946, -0.3478886, -2.25)
+material_override = SubResource("StandardMaterial3D_vmp28")
+mesh = SubResource("SphereMesh_0t55w")
+
+[node name="Corner2" type="MeshInstance3D" parent="Wing_R_mirror" index="2" unique_id=1017855745]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.8377867, -0.3478886, 0.99303293)
+material_override = SubResource("StandardMaterial3D_cu2eh")
+mesh = SubResource("SphereMesh_v437j")
+
+[node name="Corner3" type="MeshInstance3D" parent="Wing_R_mirror" index="3" unique_id=1167552256]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.5942624, -0.3478886, 0.99581957)
+material_override = SubResource("StandardMaterial3D_b43ro")
+mesh = SubResource("SphereMesh_rw1j2")
+
+[node name="NoseGun" type="Node3D" parent="." index="12" unique_id=991122335]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8.5, 0, 0)
+script = ExtResource("13_gun")
+Stats = SubResource("Resource_NoseGun")
+
+[node name="Hardpoint" type="Node3D" parent="." index="13" unique_id=247071566]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.2251112, 0, 3.9917479)
+script = ExtResource("10_cu2eh")
+AvailableWeapons = Array[ExtResource("12_wdef")]([SubResource("WeaponDef_M61"), SubResource("WeaponDef_AIM9"), SubResource("WeaponDef_MK82")])
+Stats = SubResource("Resource_4k5bj")
+metadata/_custom_type_script = "uid://bqkfq28sk67d1"
+
+[node name="Hardpoint-Belly" type="Node3D" parent="." index="14" unique_id=247071567]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, -1.2, 0)
+script = ExtResource("10_cu2eh")
+AvailableWeapons = Array[ExtResource("12_wdef")]([SubResource("WeaponDef_AIM9"), SubResource("WeaponDef_MK82")])
+Stats = SubResource("Resource_4k5bj")
+metadata/_custom_type_script = "uid://bqkfq28sk67d1"
+
+[node name="Weapons" type="Node3D" parent="." index="15" unique_id=991122334]
+script = ExtResource("11_wsys")
+Stats = SubResource("Resource_bg82f")
 
 [editable path="F-5E"]

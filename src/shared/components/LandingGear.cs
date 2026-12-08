@@ -30,6 +30,11 @@ public partial class LandingGear : VehicleComponent
 
     protected internal override void OnClientReady()
     {
+        // Clear the stale list from any previous ready — OnClientReady may
+        // run again (e.g. via the editor's Refresh Component Visuals button)
+        // after the old wheel nodes were freed, so this list must not retain
+        // references to freed nodes.
+        _wheels.Clear();
         int n = Mathf.Max(Stats.Wheels, 1);
         float spread = 1.2f;
         for (int i = 0; i < n; i++)

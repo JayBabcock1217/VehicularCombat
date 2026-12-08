@@ -1,0 +1,250 @@
+[gd_scene format=3 uid="uid://bwr11mc0q7iyy"]
+
+[ext_resource type="PackedScene" uid="uid://i6x5yxj4wvqw" path="res://src/vehicles/Aircraft/airplane.tscn" id="1_airplane"]
+[ext_resource type="Script" uid="uid://bcqryrr4bjgee" path="res://src/shared/components/JetEngine.cs" id="2_engine"]
+[ext_resource type="Script" uid="uid://dktjasqgiw32s" path="res://src/shared/components/ComponentStats.cs" id="3_stats"]
+[ext_resource type="Script" uid="uid://cfit4w4c6v56" path="res://src/shared/components/Airfoil.cs" id="4_airfoil"]
+[ext_resource type="Script" uid="uid://720pt2r1sr70" path="res://src/shared/components/AirfoilPolar.cs" id="5_polar"]
+[ext_resource type="Script" uid="uid://xbv08o612bbr" path="res://src/shared/components/AirfoilControlSurface.cs" id="6_surf"]
+[ext_resource type="Script" uid="uid://bry7wi3sgg024" path="res://src/shared/components/Pilot.cs" id="7_pilot"]
+
+; --- Polar (default cambered curves; the constructor populates them) ---
+[sub_resource type="Resource" id="polar"]
+script = ExtResource("5_polar")
+
+; --- Control surfaces ---
+; Ailerons (outer span, rear chord). EffectSign +1: the wing-side sign
+; (AileronLateralSign) already flips them for differential roll.
+[sub_resource type="Resource" id="aileron_l"]
+script = ExtResource("6_surf")
+Label = "Aileron L"
+Kind = 2
+ChordStart = 0.6
+ChordEnd = 1.0
+SpanStart = 0.5
+SpanEnd = 1.0
+MaxDeflectionDeg = 25.0
+MinDeflectionDeg = -15.0
+ServoRateDegPerSec = 120.0
+PilotAxis = 2
+EffectSign = 1.0
+
+[sub_resource type="Resource" id="aileron_r"]
+script = ExtResource("6_surf")
+Label = "Aileron R"
+Kind = 2
+ChordStart = 0.6
+ChordEnd = 1.0
+SpanStart = 0.5
+SpanEnd = 1.0
+MaxDeflectionDeg = 25.0
+MinDeflectionDeg = -15.0
+ServoRateDegPerSec = 120.0
+PilotAxis = 2
+EffectSign = 1.0
+
+; Elevator (tail, rear chord, full span). EffectSign -1: a conventional tail
+; pushes down to pitch the nose up.
+[sub_resource type="Resource" id="elevator"]
+script = ExtResource("6_surf")
+Label = "Elevator"
+Kind = 3
+ChordStart = 0.5
+ChordEnd = 1.0
+SpanStart = 0.0
+SpanEnd = 1.0
+MaxDeflectionDeg = 25.0
+MinDeflectionDeg = -25.0
+ServoRateDegPerSec = 120.0
+PilotAxis = 1
+EffectSign = -1.0
+
+; Rudder (vertical tail, rear chord, full span). The fin's normal points RIGHT
+; (-Z). A positive deflection pushes the tail RIGHT, which yaws the nose LEFT
+; (the pilot's positive command). So the sign is +1 (cf. the elevator, whose
+; +Y normal needs -1 because positive pitch pushes the tail DOWN).
+[sub_resource type="Resource" id="rudder"]
+script = ExtResource("6_surf")
+Label = "Rudder"
+Kind = 4
+ChordStart = 0.5
+ChordEnd = 1.0
+SpanStart = 0.0
+SpanEnd = 1.0
+MaxDeflectionDeg = 25.0
+MinDeflectionDeg = -25.0
+ServoRateDegPerSec = 120.0
+PilotAxis = 3
+EffectSign = 1.0
+
+; --- Component stat blocks ---
+[sub_resource type="Resource" id="wing_stats"]
+script = ExtResource("3_stats")
+Kind = 1
+Label = "Wing"
+Mass = 700.0
+Area = 9.0
+AspectRatio = 3.86
+ClMax = 1.55
+CdZero = 0.02
+
+; The tail is deliberately a bit large: in this simple force-at-centroid model
+; (no LEX/vortex effects) the tail's restoring moment must dominate the wing's
+; to give static pitch stability.
+[sub_resource type="Resource" id="tail_stats"]
+script = ExtResource("3_stats")
+Kind = 1
+Label = "Tailplane"
+Mass = 400.0
+Area = 10.0
+AspectRatio = 2.9
+ClMax = 1.55
+CdZero = 0.02
+
+; The vertical tail: a small fin whose normal points RIGHT. Its "lift" is a
+; SIDE force (not up), so it yaws the aircraft about the CoM — the rudder's
+; authority. Kept modest so it doesn't fight the horizontal tail's pitch role.
+[sub_resource type="Resource" id="vtail_stats"]
+script = ExtResource("3_stats")
+Kind = 1
+Label = "Vertical Tail"
+Mass = 150.0
+Area = 3.0
+AspectRatio = 2.0
+ClMax = 1.55
+CdZero = 0.02
+
+[sub_resource type="Resource" id="engine_stats"]
+script = ExtResource("3_stats")
+Kind = 2
+Label = "J85"
+Mass = 800.0
+MaxThrust = 16000.0
+FuelFlowPerSec = 0.5
+FuelCapacity = 1000.0
+SpoolUpSec = 2.0
+Blades = 0
+
+[sub_resource type="Resource" id="pilot_stats"]
+script = ExtResource("3_stats")
+Kind = 5
+Label = "Cockpit"
+Crew = 1.0
+
+[node name="ReferenceJet" instance=ExtResource("1_airplane")]
+
+; --- FlightModel tuning (node comes from the airplane.tscn template) ---
+; Angular damping + a soft angular-velocity clamp keep the 6-DOF stable while
+; the low-bandwidth flight-path PID steers.
+[node name="FlightModel" parent="." index="1"]
+AngularDamping = 3.0
+MaxAngularVel = 6.0
+BaselineDragCoef = 0.03
+
+; --- Engines (twin, kept near the CoM so the CoM stays central) ---
+[node name="Engine-L" type="Node3D" parent="." index="2"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.5, 0, 0.8)
+script = ExtResource("2_engine")
+Stats = SubResource("engine_stats")
+
+[node name="Engine-R" type="Node3D" parent="." index="3"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.5, 0, -0.8)
+script = ExtResource("2_engine")
+Stats = SubResource("engine_stats")
+
+; --- Wings (centered near the CoM; ailerons on the outer span) ---
+; Corners: C0 LE-inboard, C1 TE-inboard, C2 TE-outboard, C3 LE-outboard.
+[node name="Wing-L" type="Node3D" parent="." index="4"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0, 0.5)
+script = ExtResource("4_airfoil")
+Polar = SubResource("polar")
+Surfaces = [SubResource("aileron_l")]
+Stats = SubResource("wing_stats")
+
+[node name="Corner0" type="Node3D" parent="Wing-L" index="0"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+
+[node name="Corner1" type="Node3D" parent="Wing-L" index="1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, 0)
+
+[node name="Corner2" type="Node3D" parent="Wing-L" index="2"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, 3)
+
+[node name="Corner3" type="Node3D" parent="Wing-L" index="3"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 3)
+
+; Right wing (mirrored span, -Z side).
+[node name="Wing-R" type="Node3D" parent="." index="5"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0, -0.5)
+script = ExtResource("4_airfoil")
+Polar = SubResource("polar")
+Surfaces = [SubResource("aileron_r")]
+Stats = SubResource("wing_stats")
+
+[node name="Corner0" type="Node3D" parent="Wing-R" index="0"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+
+[node name="Corner1" type="Node3D" parent="Wing-R" index="1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, 0)
+
+[node name="Corner2" type="Node3D" parent="Wing-R" index="2"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, -3)
+
+[node name="Corner3" type="Node3D" parent="Wing-R" index="3"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -3)
+
+; --- Tailplane (well BEHIND the CoM: provides the restoring pitch moment) ---
+[node name="Tailplane" type="Node3D" parent="." index="6"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6.75, 0, 0)
+script = ExtResource("4_airfoil")
+Polar = SubResource("polar")
+Surfaces = [SubResource("elevator")]
+Stats = SubResource("tail_stats")
+
+[node name="Corner0" type="Node3D" parent="Tailplane" index="0"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -3.3)
+
+[node name="Corner1" type="Node3D" parent="Tailplane" index="1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.5, 0, -3.3)
+
+[node name="Corner2" type="Node3D" parent="Tailplane" index="2"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.5, 0, 3.3)
+
+[node name="Corner3" type="Node3D" parent="Tailplane" index="3"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 3.3)
+
+; --- Vertical tail (fin + rudder: gives the aircraft YAW authority) ---
+; A small fin in the X-Y plane (normal points RIGHT, -Z). Its lift is a SIDE
+; force, so the rudder yaws the aircraft about the CoM. Corners: C0 LE-bottom,
+; C1 TE-bottom, C2 TE-top, C3 LE-top.
+[node name="V_Tail" type="Node3D" parent="." index="7"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7.5, -0.5, 0)
+script = ExtResource("4_airfoil")
+Polar = SubResource("polar")
+Surfaces = [SubResource("rudder")]
+Stats = SubResource("vtail_stats")
+
+[node name="Corner0" type="Node3D" parent="V_Tail" index="0"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+
+[node name="Corner1" type="Node3D" parent="V_Tail" index="1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.0, 0, 0)
+
+[node name="Corner2" type="Node3D" parent="V_Tail" index="2"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.0, 1.0, 0)
+
+[node name="Corner3" type="Node3D" parent="V_Tail" index="3"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.0, 0)
+
+; --- Cockpit / Pilot (conservative PID: it drives high-leverage surfaces) ---
+[node name="Cockpit" type="Node3D" parent="." index="7"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.5, 0.4, 0)
+script = ExtResource("7_pilot")
+Stats = SubResource("pilot_stats")
+PitchKp = 0.3
+PitchKi = 0.02
+PitchKd = 0.6
+RollKp = 0.5
+RollKi = 0.02
+RollKd = 0.6
+MaxCommandDeg = 20.0

@@ -17,6 +17,7 @@ namespace VehicularCombat.Shared.Components;
 /// in .tscn/.tres files. It was originally in ComponentKinds.cs, which broke
 /// scene loading (Godot cannot bind a Resource whose class name != filename).
 /// </summary>
+[Tool]
 [GlobalClass]
 public partial class ComponentStats : Resource
 {

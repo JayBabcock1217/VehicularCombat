@@ -61,6 +61,9 @@ public partial class AirplaneRig : VehicleRig
     /// <summary>All engines on this plane (for the flight model / throttle).</summary>
     public List<JetEngine> Engines => GetComponents<JetEngine>();
 
+    /// <summary>All airfoil sections on this plane (for the flight model / HUD).</summary>
+    public List<Airfoil> Airfoils => GetComponents<Airfoil>();
+
     // --- Typed lookups (instance methods so they're always in scope). --------
     /// <summary>First component of type T, or null.</summary>
     public T GetComponent<T>() where T : VehicleComponent

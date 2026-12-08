@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="VehicularCombat"
-run/main_scene="res://src/scenes/client.tscn"
+run/main_scene="uid://bvw4frfs1j1pa"
 config/features=PackedStringArray("4.8", "C#", "Forward Plus")
 config/icon="res://icon.svg"
 
@@ -32,6 +32,14 @@ window/vsync/vsync_mode=0
 
 project/assembly_name="VehicularCombat"
 
+[editor]
+
+plugins/airfoil_gizmo/enabled=true
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/airfoil_gizmo/plugin.cfg")
+
 [gui]
 
 common/auto_focus_strategy=1
@@ -49,3 +57,11 @@ common/physics_interpolation=true
 
 rendering_device/driver.windows="d3d12"
 lights_and_shadows/multi_bounce_occlusion/enabled=true
+anti_aliasing/quality/msaa_3d=1
+
+[vehicular_combat]
+
+camera/pivot_up=3.0
+camera/pivot_back=3.0
+hud/crosshair_scale=1.0
+hud/heading_scale=1.0

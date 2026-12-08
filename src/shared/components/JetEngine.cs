@@ -54,6 +54,8 @@ public partial class JetEngine : VehicleComponent
 
     protected internal override void OnClientReady()
     {
+        // Null out the previous prop/exhaust refs — this runs again on refresh.
+        _prop = null;
         // Prop (if Blades > 0): a spinning set of blades around a hub.
         if (Stats.Blades > 0)
         {

@@ -63,6 +63,23 @@ public partial class VehicleComponent : Node3D
     protected internal virtual void EnsureDefaults()
     {
         var s = Stats;
+        // A kind that was never set (default = Unknown) contributes NOTHING to
+        // the rig aggregate — e.g. a JetEngine whose Stats sub-resource was
+        // saved without Kind serializes as Unknown and silently vanishes from
+        // thrust aggregation (the "thrust=0N" log line). Recover the kind from
+        // the component class itself so freshly-dropped nodes always count.
+        switch (s.Kind)
+        {
+            case ComponentKind.Unknown when this is JetEngine:
+                s.Kind = ComponentKind.Engine;
+                break;
+            case ComponentKind.Unknown when this is Airfoil:
+                s.Kind = ComponentKind.Airfoil;
+                break;
+            case ComponentKind.Unknown when this is Pilot:
+                s.Kind = ComponentKind.Pilot;
+                break;
+        }
         switch (s.Kind)
         {
             case ComponentKind.Airfoil:
@@ -118,6 +135,15 @@ public partial class VehicleComponent : Node3D
     /// <summary>Call by the rig on ready to register this component with its host.</summary>
     internal void AttachToHost(VehicleRig rig) => Host = rig;
 
+    /// <summary>
+    /// Marker method for the GDScript airfoil_gizmo editor plugin: C#
+    /// inheritance is NOT exposed via <c>Script.base_script</c> (a GDScript-only
+    /// property), so the plugin detects components by checking for this method
+    /// instead of walking a base-script chain. Every component subclass
+    /// inherits it, so adding a new component kind needs no plugin change.
+    /// </summary>
+    public bool IsVehicleComponent() => true;
+
     // --- Behavior hooks (client-side; the server never calls these) ----------
     /// <summary>
     /// Client-side per-frame behavior. Subclasses override to animate (spin a
@@ -136,4 +162,44 @@ public partial class VehicleComponent : Node3D
     /// created in <see cref="OnClientReady"/>.
     /// </summary>
     protected internal virtual void OnClientExitTree() { }
+
+    // --- Editor-side refresh ("Refresh Component Visuals" button) -------------
+    /// <summary>
+    /// Rebuild this component's visual state from its current exported stats.
+    /// Removes any previously runtime-created visual children (ownerless nodes,
+    /// e.g. the plate/mesh nodes built by <see cref="OnClientReady"/>) and then
+    /// re-runs <see cref="RebuildVisuals"/>. Saved scene children (e.g. Airfoil
+    /// corner handles, owned by the scene root) are never touched. Called by the
+    /// editor's "Refresh Component Visuals" button; harmless to call any time.
+    /// </summary>
+    public void RefreshVisuals()
+    {
+        RemoveRuntimeVisuals();
+        RebuildVisuals();
+    }
+
+    /// <summary>
+    /// Removes every ownerless child node (a node created at runtime, e.g. a
+    /// visual mesh built by <see cref="OnClientReady"/>). Saved scene children
+    /// are owned by the scene root and are left alone.
+    /// </summary>
+    private void RemoveRuntimeVisuals()
+    {
+        foreach (var child in GetChildren())
+        {
+            if (child.Owner == null)
+            {
+                RemoveChild(child);
+                child.Free();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Hook for subclasses to rebuild their visuals from the current stats.
+    /// The base implementation re-runs <see cref="OnClientReady"/>; the Airfoil
+    /// overrides it to rebuild its plate/surface meshes (its corners are saved
+    /// scene children and stay in place).
+    /// </summary>
+    protected virtual void RebuildVisuals() => OnClientReady();
 }

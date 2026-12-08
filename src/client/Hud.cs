@@ -16,11 +16,20 @@ public partial class Hud : CanvasLayer
     private Label _basesLabel;
     private Label _hintLabel;
 
-    // Aircraft stat block (upper-left): throttle, velocity, altitude, thrust.
+    // Aircraft stat block (upper-left): throttle, velocity, altitude, thrust,
+    // angle-of-attack + the Pilot's surface commands.
     private Label _throttleLabel;
     private Label _velocityLabel;
     private Label _altitudeLabel;
     private Label _thrustLabel;
+    private Label _aeroLabel;
+    private Label _controlLabel;
+    private Label _gLabel;
+    private Label _weaponLabel;
+
+    // HUD sprites (crosshair + heading indicator) live in the reusable
+    // HudSprites node — see its constants for the texture paths.
+    private HudSprites _sprites;
 
     private Client _client;
     private int _localFaction;
@@ -49,7 +58,7 @@ public partial class Hud : CanvasLayer
         _poolLabel = TopRightLabel(12, Margin, 24, BoxW);
         _basesLabel = TopRightLabel(9, Margin, 48, BoxW);
         _hintLabel = TopRightLabel(8, Margin, 220, BoxW);
-        _hintLabel.Text = "Mouse look · LShift throttle up · LCtrl throttle down · ESC release mouse";
+        _hintLabel.Text = "Mouse look · LShift/LCtrl throttle · LMB guns · Space selected weapon · TAB cycle hardpoint · C free-look · ESC release mouse";
         AddChild(_factionLabel);
         AddChild(_poolLabel);
         AddChild(_basesLabel);
@@ -62,10 +71,56 @@ public partial class Hud : CanvasLayer
         _velocityLabel = MakeLabel(0, 150, 22);
         _altitudeLabel = MakeLabel(0, 180, 22);
         _thrustLabel = MakeLabel(0, 210, 18);
+        _aeroLabel = MakeLabel(0, 238, 18);
+        _controlLabel = MakeLabel(0, 266, 18);
+        _gLabel = MakeLabel(0, 294, 20);
+        _weaponLabel = MakeLabel(0, 322, 20);
         AddChild(_throttleLabel);
         AddChild(_velocityLabel);
         AddChild(_altitudeLabel);
         AddChild(_thrustLabel);
+        AddChild(_aeroLabel);
+        AddChild(_controlLabel);
+        AddChild(_gLabel);
+        AddChild(_weaponLabel);
+
+        // ------------------------------------------------------------------
+        // HUD SPRITES — crosshair (screen center) + heading indicator
+        // (top-center). Reusable HudSprites node; the texture paths are its
+        // constants (res://assets/hud/crosshair.png, .../heading.png).
+        // ------------------------------------------------------------------
+        _sprites = new HudSprites { Name = "Sprites" };
+        _sprites.HeadingProvider = () =>
+        {
+            var fm = _client.LocalFlightModel;
+            if (fm == null) return 0f;
+            Vector3 fwd = fm.Attitude.X;   // body +X in world space (the nose)
+            return Mathf.Wrap(Mathf.RadToDeg(Mathf.Atan2(fwd.Z, fwd.X)), 0f, 360f);
+        };
+        _sprites.NoseDirectionProvider = () =>
+        {
+            var fm = _client.LocalFlightModel;
+            return fm != null ? fm.Attitude.X : Vector3.Right;
+        };
+        _sprites.VehiclePositionProvider = () =>
+        {
+            var fm = _client.LocalFlightModel;
+            return fm != null ? fm.Position : Vector3.Zero;
+        };
+        _sprites.AimDirectionProvider = () =>
+            _client.CameraRig != null ? _client.CameraRig.CameraFront : _client.AimLookDirection;
+        _sprites.AimCamera = _client.CameraRig?.Camera;
+        _sprites.ScaleProvider = () =>
+        {
+            var pilot = _client.LocalPilot;
+            return pilot != null ? (pilot.CrosshairScale, pilot.HeadingScale) : (1f, 1f);
+        };
+        _sprites.TextureProvider = () =>
+        {
+            var pilot = _client.LocalPilot;
+            return pilot != null ? (pilot.CrosshairTexture, pilot.HeadingTexture) : (null, null);
+        };
+        AddChild(_sprites);
     }
 
     private Label MakeLabel(float x, float y, int size)
@@ -155,5 +210,66 @@ public partial class Hud : CanvasLayer
         var fm = _client.LocalFlightModel;
         float thrust = fm != null ? fm.CurrentThrust : 0f;
         _thrustLabel.Text = $"Thrust: {thrust:F0} N";
+
+        // Aero: live angle-of-attack + lift coefficient, summed/avg over the airfoils.
+        UpdateAeroAndControl();
+    }
+
+    /// <summary>
+    /// Fill the AoA / Cl line (from the airfoils), the Pilot surface-command
+    /// line (from the Pilot's PID output), and the G-meter (live load factor
+    /// vs the Pilot's pitch G limit). All read live each frame.
+    /// </summary>
+    private void UpdateAeroAndControl()
+    {
+        var airfoils = _client.LocalAirfoils;
+        if (airfoils.Count > 0)
+        {
+            float aoa = 0f, cl = 0f, cd = 0f;
+            foreach (var a in airfoils) { aoa += a.AoADeg; cl += a.Cl; cd += a.Cd; }
+            int n = airfoils.Count;
+            _aeroLabel.Text = $"AoA: {aoa / n:F1}°  Cl: {cl / n:F2}  Cd: {cd / n:F3}";
+        }
+        else
+        {
+            _aeroLabel.Text = "AoA: —";
+        }
+
+        var pilot = _client.LocalPilot;
+        if (pilot != null)
+        {
+            _controlLabel.Text = pilot.Engaged
+                ? $"Pilot: pitch {pilot.LastPitchCmdDeg:F1}°  roll {pilot.LastRollCmdDeg:F1}°  yaw {pilot.LastYawCmdDeg:F1}°"
+                : "Pilot: idle";
+        }
+        else
+        {
+            _controlLabel.Text = "";
+        }
+
+        // G-meter: live load factor vs the Pilot's pitch G limit.
+        var fm = _client.LocalFlightModel;
+        if (fm != null && pilot != null)
+            _gLabel.Text = $"G: {fm.LoadFactorG:F2} / {pilot.MaxPitchG:F1} (limit)";
+        else if (fm != null)
+            _gLabel.Text = $"G: {fm.LoadFactorG:F2}";
+        else
+            _gLabel.Text = "";
+
+        // Weapon selector: the name of the weapon mounted on the SELECTED
+        // hardpoint (TAB cycles the hardpoints). Shows the ammo count when the
+        // weapon carries a finite number of rounds.
+        var ws = _client.LocalWeaponSystem;
+        if (ws != null && ws.Hardpoints.Count > 0)
+        {
+            string ammo = ws.SelectedWeaponAmmo == int.MaxValue
+                ? ""
+                : $"  [{ws.SelectedWeaponAmmo}]";
+            _weaponLabel.Text = $"Weapon ({ws.Hardpoints.Count}): {ws.SelectedWeaponName}{ammo}";
+        }
+        else
+        {
+            _weaponLabel.Text = "";
+        }
     }
 }

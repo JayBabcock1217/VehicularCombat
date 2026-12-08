@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://src/scenes/CurveTest.cs" id="1_ct"]
+
+[node name="CurveTest" type="Node"]
+script = ExtResource("1_ct")

@@ -1,0 +1,17 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://src/vehicles/Aircraft/reference_jet.tscn" id="1_ac"]
+[ext_resource type="Script" path="res://src/scenes/FlyTestDriver.cs" id="2_driver"]
+
+[node name="RefJetFlyTest" type="Node"]
+script = ExtResource("2_driver")
+AircraftScene = ExtResource("1_ac")
+StartAltitude = 300.0
+StartSpeed = 160.0
+Throttle = 1.0
+DurationSec = 60.0
+TurnDegrees = 45.0
+ClimbDegrees = 20.0
+MinAltitude = 100.0
+MaxAltitude = 900.0
+MinTurnDegrees = 30.0

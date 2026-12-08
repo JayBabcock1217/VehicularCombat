@@ -22,6 +22,15 @@ public enum ComponentKind
     /// <summary>Aerodynamic surface (wing, tailplane, fuselage section). Adds lift/drag.</summary>
     Airfoil,
 
+    /// <summary>
+    /// Center of mass. A marker node whose BODY-SPACE position defines the point
+    /// about which the flight model computes aerodynamic + thrust moments and the
+    /// inertia. Torque must be taken about the CoM for the rigid-body dynamics to
+    /// be correct, so this also sets the aircraft's static-stability margin (CoM
+    /// forward of the wing's aerodynamic center = stable).
+    /// </summary>
+    CenterOfMass,
+
     /// <summary>Powerplant (jet engine, piston, turboprop). Adds thrust + fuel burn.</summary>
     Engine,
 

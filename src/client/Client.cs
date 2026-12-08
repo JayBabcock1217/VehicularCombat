@@ -66,11 +66,19 @@ public partial class Client : Node
     private readonly System.Collections.Generic.Dictionary<int, Node3D> _vehicleVisuals = new();
     private WorldVisual _worldVisual;
     private CameraRig _cameraRig;
+    private DebugAimLines _debugLines; // F9 debug overlay (aim/nose rays)
+
+    /// <summary>The local camera rig (for HUD projection / debug).</summary>
+    public CameraRig CameraRig => _cameraRig;
+
+    /// <summary>The world direction the mouse is AIMING at (the flight target —
+    /// frozen during free-look). Derived from the live aim angles.</summary>
+    public Vector3 AimLookDirection => _input != null ? _input.AimLookDirection : Vector3.Right;
 
     // Build stamp: printed at startup so you can confirm you're running the
     // LATEST code (a stale client process will show an older number). Bump this
     // on any camera/input/motion change.
-    public const string BuildStamp = "VC-2026-11-22b"; // 2026-11-22: CameraRig.SetTarget only re-snaps when the target CHANGES — the per-snapshot (20-25 Hz) camera reset was the remaining fall stutter
+    public const string BuildStamp = "VC-2026-12-08a"; // 2026-12-08: crosshair raycast from the aircraft along the camera's actual front (CameraFront) — fixes the crosshair sitting above the nose
 
     // World mirror (from snapshots).
     public System.Collections.Generic.Dictionary<int, FactionDef> Factions { get; } = new();
@@ -102,6 +110,15 @@ public partial class Client : Node
         _cameraRig = new CameraRig { Name = "CameraRig" };
         AddChild(_cameraRig);
         _cameraRig.Setup(_input, null); // no vehicle yet; idles in overview
+
+        // DEBUG aim/nose ray overlay (F9 toggles). Drawn as 3D lines so you can
+        // SEE the crosshair's aim ray and the nose's heading ray in the world
+        // and watch the nose-on-aim error directly.
+        _debugLines = new DebugAimLines { Name = "DebugAimLines" };
+        _debugLines.VehiclePositionProvider = () => LocalFlightModel?.Position ?? Vector3.Zero;
+        _debugLines.NoseDirectionProvider = () => LocalFlightModel != null ? LocalFlightModel.Attitude.X : Vector3.Right;
+        AddChild(_debugLines);
+        _input.DebugLinesToggle = () => _debugLines.Toggle();
 
         // Set up the HUD (builds its labels). It starts hidden in the scene and is
         // Show()n on spawn (see SpawnResult). Without this call the HUD's labels
@@ -248,6 +265,71 @@ public partial class Client : Node
                 _localVisual.Position = _localMotion.Position;
                 _localVisual.Rotation = _localMotion.Rotation;
             }
+        }
+
+        // --- LOCAL vehicle: feed the Pilot the direction the mouse is indicating. ---
+        // "Air realistic" aim: the mouse ORBITS the camera around the aircraft, and
+        // the Pilot (PID "ESC" controller) flies the aircraft toward where the camera
+        // is POINTING (its look direction, camera → plane) — not where the camera sits.
+        // Only pushed while in-game (cursor captured) so the menu mouse never
+        // steers the plane. The Pilot itself owns the PID + servo actuation; we just
+        // hand it the desired flight direction here.
+        //
+        // FREE-LOOK (hold C): the camera orbits freely (CamYaw/CamPitch) while the
+        // AIM is frozen — so the flight target must come from the AIM angles
+        // (InputController.AimLookDirection), NOT the camera's orbit direction
+        // (CameraRig.LookDirection, which follows the orbit). Otherwise looking
+        // around would steer the aircraft. While C is held, AimLookDirection is
+        // constant → the aircraft keeps flying the same direction.
+        //
+        // MANUAL STICK OVERRIDE (WASDQE), PER AXIS: each key group overrides ONLY
+        // its own axis — the surface on that axis is driven DIRECTLY to its full
+        // commanded deflection (PID bypassed for that axis only), while the other
+        // axes keep flying the mouse aim. Pressing A on top of a held W adds a
+        // max roll WHILE the aircraft keeps pitching. Releasing a key's group
+        // hands that axis back to the PID (fresh state).
+        if (_localVehicleId >= 0 && _localVisual is AirplaneRig rig && _input != null && _input.InGame)
+        {
+            var pilot = rig.Cockpit;
+            if (pilot != null)
+            {
+                // ONLY push the override while a stick key is actually held —
+                // pushing zeros every frame would clobber the PID's telemetry
+                // and interfere with tuning. On release, hand the axis back to
+                // the PID with fresh state.
+                if (_input.StickKeysHeld)
+                {
+                    float a = pilot.MaxCommandDeg;
+                    var (sp, sr, sy) = _input.StickCommands;
+                    pilot.SetStickOverride(sp * a, sr * a, sy * a);
+                }
+                else
+                {
+                    pilot.EndStickOverride();
+                }
+                // Feed the flight target from the CAMERA'S FRONT (its live look
+                // direction) — the SAME ray the crosshair is projected along
+                // (origin = camera, length 1,000,000 m). The ray's far end IS
+                // the target, so when the aircraft converges on the aim the
+                // heading sprite lands exactly on the crosshair. Frozen during
+                // free-look (the aim angles, not the camera). Only pushed while
+                // no stick key is held (the stick axes bypass the aim on their
+                // own; the aim still feeds the non-stick axes).
+                if (!_input.StickKeysHeld)
+                {
+                    Vector3 aim = _input.FreeLookActive
+                        ? _input.AimLookDirection
+                        : _cameraRig.CameraFront;
+                    pilot.SetDesiredDirection(aim);
+                }
+            }
+
+            // Weapon system: LMB streams all guns, Space fires the selected
+            // hardpoint's weapon, TAB cycles the hardpoint selection.
+            var weapons = rig.GetNodeOrNull<WeaponSystem>("Weapons");
+            if (weapons != null)
+                weapons.ProcessInput(dt, _input.GunsHeld, _input.FireSelectedHeld,
+                    _input.FireSelectedPressed, _input.CycleHardpointPressed);
         }
 
         // --- REMOTE vehicles: the client does NOT compute them. It renders each
@@ -511,6 +593,18 @@ public partial class Client : Node
     /// <summary>The local vehicle's flight model (for throttle/thrust), or null.</summary>
     public FlightModel? LocalFlightModel =>
         _localVisual != null ? _localVisual.GetNodeOrNull<FlightModel>("FlightModel") : null;
+
+    /// <summary>The local vehicle's Pilot (PID controller) component, or null.</summary>
+    public Pilot? LocalPilot =>
+        _localVisual is AirplaneRig rig ? rig.Cockpit : null;
+
+    /// <summary>All airfoil sections on the local vehicle (for the HUD), or empty.</summary>
+    public System.Collections.Generic.IReadOnlyList<Airfoil> LocalAirfoils =>
+        _localVisual is AirplaneRig rig ? rig.Airfoils : System.Array.Empty<Airfoil>();
+
+    /// <summary>The local vehicle's WeaponSystem (for the HUD / firing), or null.</summary>
+    public WeaponSystem? LocalWeaponSystem =>
+        _localVisual is AirplaneRig rig ? rig.GetNodeOrNull<WeaponSystem>("Weapons") : null;
 
     /// <summary>The current player throttle 0..1 (from input), for the HUD.</summary>
     public float LocalThrottle => _input != null ? _input.Throttle : 0f;

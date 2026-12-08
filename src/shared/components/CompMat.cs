@@ -30,6 +30,23 @@ public static class CompMat
         return m;
     }
 
+    /// <summary>
+    /// A translucent standard material that ALWAYS RENDERS ON TOP: depth testing
+    /// is disabled (so nothing occludes it), the render priority is raised so
+    /// it draws after other transparent geometry, and it is TWO-SIDED (both the
+    /// front and back faces render, so the plate/surface is visible from either
+    /// side). Use for component visuals that must stay visible through the
+    /// airframe / terrain (e.g. the airfoil plates and control surfaces).
+    /// </summary>
+    public static StandardMaterial3D TranslucentOnTop(Color color, float roughness = 0.9f, float metallic = 0f)
+    {
+        var m = Translucent(color, roughness, metallic);
+        m.NoDepthTest = true;
+        m.RenderPriority = 100;
+        m.CullMode = Godot.BaseMaterial3D.CullModeEnum.Disabled;
+        return m;
+    }
+
     /// <summary>An emissive (glowing) standard material. energy 0 = off, higher = brighter.</summary>
     public static StandardMaterial3D Emissive(Color color, float energy, float roughness = 0.5f, float metallic = 0f)
     {

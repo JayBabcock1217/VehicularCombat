@@ -19,6 +19,13 @@ public partial class WorldVisual : Node3D
     private readonly Dictionary<string, Node3D> _baseNodes = new();
     private Node3D _baseRoot;
 
+    // --- Ground size --------------------------------------------------------
+    // The ground plane's extent (meters, centered on the origin). Default
+    // 10000 = a 10×10 km field. The grid step scales with it so the grid stays
+    // readable (50 m cells at the default size → 200×200 cells).
+    [Export] public float GroundSize { get; set; } = 10000f;
+    [Export] public float GridStep { get; set; } = 200f;
+
     public override void _Ready()
     {
         BuildEnvironment();
@@ -55,13 +62,15 @@ public partial class WorldVisual : Node3D
         AddChild(world);
 
         // Ground plane (a large thin box is more reliable than a PlaneMesh for
-        // a flat, always-visible floor in Forward+).
+        // a flat, always-visible floor in Forward+). Extent = GroundSize (default
+        // 10 km → a 10×10 km field).
+        float half = GroundSize * 0.5f;
         var ground = new MeshInstance3D
         {
             Name = "Ground",
             Mesh = new BoxMesh
             {
-                Size = new Vector3(2400f, 1f, 2400f),
+                Size = new Vector3(GroundSize, 1f, GroundSize),
                 Material = Std(new Color(0.25f, 0.3f, 0.22f)),
             },
             Position = new Vector3(0f, -0.5f, 0f),
@@ -86,11 +95,12 @@ public partial class WorldVisual : Node3D
         AddGridLines();
     }
 
-    /// <summary>Draw a grid of thin lines on the ground so movement is readable.</summary>
+    /// <summary>Draw a grid of thin lines on the ground so movement is readable.
+    /// Covers the full GroundSize extent with GridStep spacing.</summary>
     private void AddGridLines()
     {
-        const float half = 1000f;    // grid covers -1000..1000
-        const float step = 50f;
+        float half = GroundSize * 0.5f;
+        float step = Mathf.Max(GridStep, 1f);
         var mat = new StandardMaterial3D
         {
             AlbedoColor = new Color(0.55f, 0.6f, 0.55f),

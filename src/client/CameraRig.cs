@@ -4,9 +4,13 @@ namespace VehicularCombat.Client;
 
 /// <summary>
 /// Third-person camera rig that follows the local vehicle and is driven by the
-/// aim yaw/pitch (mouse-look). The camera ORBITS the vehicle's center: yaw/pitch
-/// are the camera's orbit angles (full 360°), NOT the vehicle's own heading, so
-/// moving the mouse looks all the way around while the vehicle keeps its heading.
+/// aim yaw/pitch (mouse-look). "Air realistic" chase cam: the camera sits
+/// BEHIND the aircraft and the direction it LOOKS (camera → plane,
+/// <see cref="LookDirection"/>) is what the <see cref="Pilot"/> flies the
+/// aircraft toward. The mouse orbits the camera around the aircraft (full 360°
+/// yaw, limited pitch); the camera trails the nose, so it always looks forward
+/// in the flight direction. In steady state the plane's heading equals the look
+/// direction and the camera sits directly behind the plane.
 ///
 /// SERVER-INDEPENDENT: this camera reads ONLY the local vehicle's rendered
 /// position (interpolated) and the local mouse aim. It never touches server
@@ -26,12 +30,57 @@ public partial class CameraRig : Node3D
     [Export] private float FollowSmooth = 10f;     // higher = snappier; ~10 is fluid, not rubber-bandy
     [Export] private float IdleHeight = 200f;      // overview height before spawning
 
+    // --- Pivot offsets ------------------------------------------------------
+    // PivotUp / PivotBack (m) offset the camera's orbit point relative to the
+    // aircraft: PivotUp lifts it above the plane (a higher view over the nose),
+    // PivotBack pulls it farther behind. They move WHERE the camera sits, never
+    // WHICH WAY it points (the orientation is always the aim direction), so the
+    // aim alignment is preserved. The values live on the local aircraft's PILOT
+    // (per-aircraft inspector exports in the vehicle scene, e.g. f5e.tscn).
+    private float _pivotUpOverride = float.NaN;
+    private float _pivotBackOverride = float.NaN;
+
+    /// <summary>
+    /// Live-override the pivot offsets (meters) at runtime. Pass NaN for either
+    /// value to fall back to the local aircraft Pilot's export
+    /// (PivotUp / PivotBack).
+    /// </summary>
+    public void SetPivotOffsets(float up, float back)
+    {
+        _pivotUpOverride = up;
+        _pivotBackOverride = back;
+    }
+
     private Camera3D _cam;
     private Node3D _target;
     private InputController _input;
     private Vector3 _camPos;
-    private Vector3 _lookPos;   // smoothed look-at point (what the camera aims at)
     private bool _posInitialized;
+
+    /// <summary>
+    /// The orbit direction: the unit world vector from the tracked vehicle's center
+    /// OUT to the camera (i.e. the direction the camera sits relative to the plane).
+    /// Useful for HUDs / debugging. The flight target is <see cref="LookDirection"/>.
+    /// </summary>
+    public Vector3 OrbitDirection { get; private set; } = Vector3.Right;
+
+    /// <summary>
+    /// The direction the camera LOOKS: EXACTLY the aim direction derived from
+    /// the mouse angles (camera → forward). This is the single source of truth:
+    /// the crosshair is projected along it, the Pilot flies it, and the camera
+    /// sits OrbitDistance behind the aircraft along -it. No pivot offsets, no
+    /// ground clamp, no look-at lag — the camera's front can never drift off
+    /// the aim, so the heading sprite converges onto the crosshair exactly.
+    /// </summary>
+    public Vector3 LookDirection { get; private set; } = Vector3.Right;
+
+    /// <summary>
+    /// The camera's ACTUAL front vector — identical to <see cref="LookDirection"/>
+    /// (the orientation is set from it directly every frame, never LookAt). Kept
+    /// as a separate property because the HUD reads "where the camera points"
+    /// through this name.
+    /// </summary>
+    public Vector3 CameraFront => LookDirection;
 
     public override void _Ready()
     {
@@ -46,6 +95,9 @@ public partial class CameraRig : Node3D
         _input = input;
         if (localVehicle != null) _target = localVehicle;
     }
+
+    /// <summary>The rig's active camera (for HUD projection / debug).</summary>
+    public Camera3D Camera => _cam;
 
     /// <summary>
     /// Point the rig at the local vehicle (call after spawn).
@@ -75,8 +127,13 @@ public partial class CameraRig : Node3D
         float dt = (float)delta;
         if (dt <= 0f) return;
 
-        float yaw = _input != null ? _input.SmoothAimYaw : 0f;
-        float pitch = _input != null ? _input.SmoothAimPitch : -0.4f;
+        // The camera orbits by the INPUT's camera angles (CamYaw/CamPitch), NOT
+        // the aim directly. Normally Cam == Aim (the chase cam follows the aim),
+        // but while the free-look key (C) is held the mouse moves Cam freely
+        // while the aim is frozen — so the player can look around without
+        // steering. On release, Cam snaps back to Aim (see InputController).
+        float yaw = _input != null ? _input.CamYaw : 0f;
+        float pitch = _input != null ? _input.CamPitch : -0.4f;
 
         Vector3 aimCenter;
         bool haveVehicle = _target != null && _target != GetNodeOrNull<Node3D>("TargetProxy");
@@ -111,33 +168,59 @@ public partial class CameraRig : Node3D
             pitch = -0.5f;
         }
 
-        // Orbit direction from yaw/pitch (full circle in yaw).
+        // WAR THUNDER CHASE CAM: the aim angle IS the camera's front direction.
+        // The camera sits OrbitDistance BEHIND the aircraft along -look and its
+        // front is EXACTLY `look` — the mouse aim is the single source of truth:
+        // the crosshair is projected along `look`, the Pilot flies the same
+        // direction, and when the aircraft converges the heading sprite lands
+        // dead-center on the crosshair.
+        //
+        // PivotUp / PivotBack (from the local aircraft's Pilot) OFFSET the
+        // camera's position — PivotUp lifts it above the plane (a higher view
+        // over the nose), PivotBack pulls it farther behind. The orientation is
+        // STILL set directly from `look`, so the pivot changes WHERE the camera
+        // sits, never WHICH WAY it points — the aim alignment is preserved.
         float cp = Mathf.Cos(pitch);
-        Vector3 dir = new Vector3(cp * Mathf.Cos(yaw), Mathf.Sin(pitch), cp * Mathf.Sin(yaw));
-        Vector3 desired = aimCenter + dir * OrbitDistance;
-        if (desired.Y < 2.5f) desired.Y = 2.5f; // keep the camera above the ground
+        Vector3 look = new Vector3(cp * Mathf.Cos(yaw), -Mathf.Sin(pitch), cp * Mathf.Sin(yaw));
+        LookDirection = look;
+        OrbitDirection = -look; // center → camera (kept for HUDs/debug)
 
-        // EASE both the camera position and the look-at point toward their
-        // desired values. This is what makes the camera smooth:
-        //   - _camPos eases toward `desired` (the orbit point)
-        //   - _lookPos eases toward `aimCenter` (the vehicle's center)
-        // Both use the same frame-rate-independent exponential, so the camera
-        // never jumps — it always flows. On spawn the first frame snaps (so the
-        // camera appears at the vehicle immediately); after that it eases.
+        float pivotUp = 3f, pivotBack = 3f;
+        if (_target is VehicularCombat.Shared.Components.AirplaneRig rig)
+        {
+            var pilot = rig.Cockpit;
+            if (pilot != null) { pivotUp = pilot.PivotUp; pivotBack = pilot.PivotBack; }
+        }
+        if (!float.IsNaN(_pivotUpOverride)) pivotUp = _pivotUpOverride;
+        if (!float.IsNaN(_pivotBackOverride)) pivotBack = _pivotBackOverride;
+
+        // The pivot point: above the plane and pulled back toward the camera.
+        // The camera orbits THAT point, so it rises/comes back with it.
+        Vector3 pivot = aimCenter + Vector3.Up * pivotUp - look * pivotBack;
+        Vector3 desired = pivot - look * OrbitDistance;
+
+        // EASE the camera position toward its orbit point (frame-rate-
+        // independent exponential). The camera's ORIENTATION is set directly
+        // from `look` below — never LookAt, never lagged — so the front is
+        // exactly the aim direction at all times. On spawn the first frame
+        // snaps (the camera appears at the vehicle immediately).
         float t = 1f - Mathf.Exp(-FollowSmooth * dt);
         if (!_posInitialized)
         {
             _camPos = desired;
-            _lookPos = aimCenter;
             _posInitialized = true;
         }
         else
         {
             _camPos = _camPos.Lerp(desired, t);
-            _lookPos = _lookPos.Lerp(aimCenter, t);
         }
 
         _cam.GlobalPosition = _camPos;
-        _cam.LookAtFromPosition(_cam.GlobalPosition, _lookPos, Vector3.Up);
+        // Set the front DIRECTLY: the camera looks down its local -Z, so build
+        // the basis whose -Z axis is `look` (the aim direction) with world-up
+        // as close to up as possible. Basis.LookingAt is a static factory:
+        // LookingAt(target, up) returns a basis whose -Z points from the origin
+        // toward `target` — passing the aim VECTOR itself gives exactly that.
+        _cam.GlobalBasis = Basis.LookingAt(look, Vector3.Up);
     }
 }

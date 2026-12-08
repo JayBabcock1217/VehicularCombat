@@ -1,0 +1,10 @@
+[gd_scene format=3 uid="uid://bvw4frfs1j1pa"]
+
+[ext_resource type="Script" uid="uid://bmsjbjn53faf3" path="res://src/scenes/AircraftTestDriver.cs" id="1_driver"]
+[ext_resource type="PackedScene" uid="uid://dga7anfgviuu" path="res://src/vehicles/Aircraft/f5e.tscn" id="2_om1ir"]
+
+[node name="AircraftTest" type="Node" unique_id=966337604]
+script = ExtResource("1_driver")
+AircraftScene = ExtResource("2_om1ir")
+SpawnVelocity = Vector3(300, 0, 0)
+DebugBeamThickness = 0.30000000000000004

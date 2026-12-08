@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://src/scenes/YawProbe.cs" id="1_probe"]
+
+[node name="YawProbe" type="Node"]
+script = ExtResource("1_probe")
