@@ -1012,7 +1012,31 @@ public partial class Pilot : VehicleComponent
             }
         }
         float yawAuth = 1f - Mathf.Clamp((bankMag - gateCutoff) / YawBankFadeDeg, 0f, 1f);
+        // HARD CUT past the gate: during a bank turn the ⊥UP heading projection
+        // is ill-conditioned and the fin's weathercock + rudder sideslip couple
+        // into a self-sustaining yaw limit cycle (measured: rate ±40°/s with
+        // err ~0 — a PLANT cycle, not an error or integral problem, so no
+        // P/I/D or anti-windup change fixes it). Past the gate the heading
+        // changes via LIFT VECTORING anyway, so cutting the rudder entirely
+        // removes the coupling path instead of fading through it.
+        if (bankMag > gateCutoff + YawBankFadeDeg * 0.5f) yawAuth = 0f;
         float yawErr = yawOffsetDeg * yawAuth;
+
+        // BANK-GATE ANTI-WINDUP: during a bank turn the bank oscillates, and as
+        // it crosses the gate band the yaw authority ramps 0↔1. The integral
+        // keeps accumulating while the gate is closing (the error is nonzero),
+        // then DUMPS into the rudder when the authority re-engages — that kick
+        // IS the yaw wobble in a bank turn. Bleed the integral back whenever
+        // the gate is partially closed (auth < 1), proportionally to how much
+        // authority is being withheld, so it can't store up a kick.
+        if (yawAuth < 0.999f)
+        {
+            float withheld = 1f - yawAuth; // 0 = full authority, 1 = gate closed
+            // Bleed rate: the integral loses up to 4x its wind-up per second
+            // while the gate is closing, scaled by how closed it is.
+            float bleed = _yawInt * withheld * 4f * dt;
+            _yawInt -= bleed;
+        }
 
         // GAIN SCHEDULING: the airframe's yaw moment scales with dynamic
         // pressure (~v²), so FIXED gains are over-gained at high speed — the
@@ -1033,7 +1057,7 @@ public partial class Pilot : VehicleComponent
         // fully starved the steady-state reach at high speed.
         float schedKi = sched + (1f - sched) * YawIntegralScheduleKeep;
         float yawCmd = RateDampedPi(ref _yawInt, ref _yawLastCmd,
-            yawErr, yawRate, dt, YawKp * sched, YawKi * schedKi, YawKd * sched,
+            yawErr, yawRate * yawAuth, dt, YawKp * sched, YawKi * schedKi, YawKd * sched,
             MaxCommandDeg, CommandRateDegPerSec);
 
         // In-game yaw-vs-target monitor (see LogYawVsTarget): logs the live
