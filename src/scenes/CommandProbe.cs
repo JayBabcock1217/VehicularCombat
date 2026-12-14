@@ -35,8 +35,13 @@ public partial class CommandProbe : Node
     {
         _fm.ManualMode = true;
         _pilot.ManualMode = true;
-        _fm.ThrottleTarget = 0.7f;
-        _fm.SetState(new Vector3(0f, 500f, 0f), new Vector3(200f, 0f, 0f), Basis.Identity);
+        // Match the GAME's flight condition exactly: the flytest spawns the
+        // F-5E at 300 m/s, throttle 1.0 (see the AircraftTest spawn in the
+        // log). Aero moments scale ~v², so gains stable at 200 m/s are
+        // over-gained at 300 — the probe MUST fly the same condition or it
+        // disagrees with the game (it did: probe stable, game limit-cycling).
+        _fm.ThrottleTarget = 1.0f;
+        _fm.SetState(new Vector3(0f, 500f, 0f), new Vector3(300f, 0f, 0f), Basis.Identity);
         GD.Print($"[PROBE] bank-hold test: Kp={_pilot.PitchKp} Ki={_pilot.PitchKi} Kd={_pilot.PitchKd} MaxG={_pilot.MaxLoadFactorG} MaxBank={_pilot.MaxBankDeg}");
     }
 

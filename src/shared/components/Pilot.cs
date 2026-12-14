@@ -97,7 +97,18 @@ public partial class Pilot : VehicleComponent
     /// <summary>Yaw integral gain — trims out the fin's steady weathercock offset.</summary>
     [Export] public float YawKi { get; set; } = 0.15f;
     /// <summary>Yaw derivative gain — damps the live yaw rate.</summary>
-    [Export] public float YawKd { get; set; } = 1.2f;
+    [Export] public float YawKd { get; set; } = 0.3f;
+
+    /// <summary>Gain-scheduling reference speed (m/s): the speed the yaw gains
+    /// were tuned at. The gains are scaled by (vRef/v)² so the LOOP gain stays
+    /// constant across the speed envelope — otherwise the aero moment (~v²)
+    /// over-gains the loop at high speed and the yaw axis limit-cycles
+    /// (measured: stable at 200 m/s, ±40°/s ring at 300 m/s). 0 = off.</summary>
+    [Export] public float YawGainScheduleRefSpeed { get; set; } = 200f;
+    /// <summary>Clamp on the (vRef/v)² schedule factor — prevents the low-speed
+    /// end from multiplying the gains into instability.</summary>
+    [Export] public float YawGainScheduleMin { get; set; } = 0.5f;
+    [Export] public float YawGainScheduleMax { get; set; } = 2.0f;
 
     // ======================================================================
     // Cone gate — which axis is prioritized from where the crosshair sits.
@@ -929,8 +940,22 @@ public partial class Pilot : VehicleComponent
         float bankMag = Mathf.Abs(bankActual);
         float yawAuth = 1f - Mathf.Clamp((bankMag - YawBankCutoffDeg) / YawBankFadeDeg, 0f, 1f);
         float yawErr = yawOffsetDeg * yawAuth;
+
+        // GAIN SCHEDULING: the airframe's yaw moment scales with dynamic
+        // pressure (~v²), so FIXED gains are over-gained at high speed — the
+        // loop limit-cycles (measured: stable at 200 m/s, ±40°/s rate ring at
+        // 300 m/s). Scale the gains by (vRef/v)² so the LOOP gain is
+        // speed-invariant: the command the PID asks for produces the same
+        // yaw-rate response at any speed. vRef is the speed the gains were
+        // tuned at; the schedule keeps that calibration valid across the
+        // envelope. Clamped so the low-speed end can't blow the gains up
+        // (a slow aircraft needs LESS rudder, not more).
+        float speed = fm.Velocity.Length();
+        float sched = 1f;
+        if (YawGainScheduleRefSpeed > 1e-3f && speed > 1e-3f)
+            sched = Mathf.Clamp((YawGainScheduleRefSpeed / speed) * (YawGainScheduleRefSpeed / speed), YawGainScheduleMin, YawGainScheduleMax);
         float yawCmd = RateDampedPi(ref _yawInt, ref _yawLastCmd,
-            yawErr, yawRate, dt, YawKp, YawKi, YawKd,
+            yawErr, yawRate, dt, YawKp * sched, YawKi * sched, YawKd * sched,
             MaxCommandDeg, CommandRateDegPerSec);
 
         // In-game yaw-vs-target monitor (see LogYawVsTarget): logs the live
