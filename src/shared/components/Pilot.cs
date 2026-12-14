@@ -160,6 +160,17 @@ public partial class Pilot : VehicleComponent
     /// changes via LIFT VECTORING (bank → turn), not rudder.</summary>
     [Export] public float YawBankCutoffDeg { get; set; } = 15f;
 
+    /// <summary>Speed-scheduled bank gate: at high speed the rudder's turning
+    /// authority falls off, so the cutoff bank is LOWERED with speed — the yaw
+    /// axis hands the turn to the roll axis (lift vectoring) earlier, exactly
+    /// when the rudder becomes the wrong tool. Effective cutoff =
+    /// YawBankCutoffDeg × scheduleFactor(v), factor = (ref/v)² clamped to
+    /// [Min, Max]. At 300 m/s with ref=200 the cutoff drops to ~6.6°, so a
+    /// bank past that already fades the rudder. 0 = off (fixed cutoff).</summary>
+    [Export] public float YawBankGateScheduleRefSpeed { get; set; } = 200f;
+    [Export] public float YawBankGateScheduleMin { get; set; } = 0.3f;
+    [Export] public float YawBankGateScheduleMax { get; set; } = 1.0f;
+
     /// <summary>Bank (deg) over which the yaw authority fades from 1 to 0
     /// (between YawBankCutoffDeg and YawBankCutoffDeg + this).</summary>
     [Export] public float YawBankFadeDeg { get; set; } = 15f;
@@ -985,7 +996,22 @@ public partial class Pilot : VehicleComponent
         // the heading changes via LIFT VECTORING (bank → turn), not rudder,
         // so the yaw command tapers to 0 and the roll axis owns the heading.
         float bankMag = Mathf.Abs(bankActual);
-        float yawAuth = 1f - Mathf.Clamp((bankMag - YawBankCutoffDeg) / YawBankFadeDeg, 0f, 1f);
+        // SPEED-SCHEDULED BANK GATE: at high speed the rudder is weak, so the
+        // cutoff bank drops with speed — the yaw axis hands the turn to the
+        // roll axis (lift vectoring) earlier, when the rudder is the wrong
+        // tool. factor = (ref/v)² clamped; at 300 m/s (ref=200) the cutoff
+        // drops 15° -> ~6.6°, so bank past that fades the rudder out.
+        float gateCutoff = YawBankCutoffDeg;
+        if (YawBankGateScheduleRefSpeed > 1e-3f)
+        {
+            float v = fm.Velocity.Length();
+            if (v > 1e-3f)
+            {
+                float f = (YawBankGateScheduleRefSpeed / v) * (YawBankGateScheduleRefSpeed / v);
+                gateCutoff = YawBankCutoffDeg * Mathf.Clamp(f, YawBankGateScheduleMin, YawBankGateScheduleMax);
+            }
+        }
+        float yawAuth = 1f - Mathf.Clamp((bankMag - gateCutoff) / YawBankFadeDeg, 0f, 1f);
         float yawErr = yawOffsetDeg * yawAuth;
 
         // GAIN SCHEDULING: the airframe's yaw moment scales with dynamic
