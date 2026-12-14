@@ -97,7 +97,7 @@ public partial class Pilot : VehicleComponent
     /// <summary>Yaw integral gain — trims out the fin's steady weathercock offset.</summary>
     [Export] public float YawKi { get; set; } = 0.15f;
     /// <summary>Yaw derivative gain — damps the live yaw rate.</summary>
-    [Export] public float YawKd { get; set; } = 0.5f;
+    [Export] public float YawKd { get; set; } = 1.2f;
 
     // ======================================================================
     // Cone gate — which axis is prioritized from where the crosshair sits.
@@ -121,11 +121,11 @@ public partial class Pilot : VehicleComponent
     /// projection saturates), and the yaw axis reads a bogus heading error that
     /// fights the roll axis (bank oscillation). Past the cutoff the heading
     /// changes via LIFT VECTORING (bank → turn), not rudder.</summary>
-    [Export] public float YawBankCutoffDeg { get; set; } = 40f;
+    [Export] public float YawBankCutoffDeg { get; set; } = 15f;
 
     /// <summary>Bank (deg) over which the yaw authority fades from 1 to 0
     /// (between YawBankCutoffDeg and YawBankCutoffDeg + this).</summary>
-    [Export] public float YawBankFadeDeg { get; set; } = 30f;
+    [Export] public float YawBankFadeDeg { get; set; } = 15f;
 
     /// <summary>Hysteresis band (deg) around the cone radius. The gate flips to
     /// ROLL mode past (cone + hyst) and back to YAW mode only below

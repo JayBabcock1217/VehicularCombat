@@ -44,15 +44,26 @@ public partial class CommandProbe : Node
     {
         if (_fm == null || _pilot == null || !_fm.ManualMode) return;
         _t += (float)delta;
-        if (_t >= 14f) { GetTree().Quit(0); return; }
+        if (_t >= 20f) { GetTree().Quit(0); return; }
 
-        // Aim script: phase 1 = 45° right; phase 2 = 45° right + 30° up.
-        // (45° bank is physically sustainable at 200 m/s — 90° bank needs 19g
-        // to hold altitude, which the aircraft can't produce, so the bank
-        // unwinds no matter what the control law does. 45° bank + 30° climb
-        // needs ~1.4g, well within the 9g limit.)
-        float lat = _t >= 2f ? 45f : 0f;
-        float elev = _t >= 6f ? 30f : 0f;
+        // Aim script:
+        //   phase 0 (t<2s):        level flight, aim ahead.
+        //   phase 1 (2–6s):        3° right — INSIDE the cone (AimOnRangeDeg=5),
+        //                          so the pilot flies with PITCH+YAW only, wings
+        //                          level. This isolates the YAW axis (the previous
+        //                          45° aim kept the mode in ROLL the whole run and
+        //                          never tested in-cone yaw).
+        //   phase 2 (6–10s):       hold 3° right, add 10° up — yaw tracking under
+        //                          a mild pitch change, still wings-level.
+        //   phase 3 (10–14s):      45° right — the bank-hold test (outside cone).
+        //   phase 4 (14–20s):      45° right + 30° up — bank-hold-under-pitch.
+        float lat, elev;
+        string phase;
+        if (_t < 2f) { lat = 0f; elev = 0f; phase = "level"; }
+        else if (_t < 6f) { lat = 3f; elev = 0f; phase = "IN-CONE-YAW"; }
+        else if (_t < 10f) { lat = 3f; elev = 10f; phase = "IN-CONE+PITCH"; }
+        else if (_t < 14f) { lat = 45f; elev = 0f; phase = "ROLL "; }
+        else { lat = 45f; elev = 30f; phase = "BANK+PITCH"; }
         float latRad = Mathf.DegToRad(lat);
         float elevRad = Mathf.DegToRad(elev);
         Vector3 aim = new Vector3(
@@ -70,11 +81,11 @@ public partial class CommandProbe : Node
         {
             _nextPrint += 0.25f;
             float noseElev = Mathf.RadToDeg(Mathf.Asin(_fm.Attitude.X.Y));
-            string phase = _t < 2f ? "level" : (_t < 6f ? "ROLL " : "BANK+PITCH");
             Vector3 nose = _fm.Attitude.X.Normalized();
             float headingDeg = Mathf.RadToDeg(Mathf.Atan2(-nose.Z, nose.X));
             float rollErr = _pilot.DebugBankTargetDeg - _pilot.DebugBankActualDeg;
-            GD.Print($"[PROBE {phase} t={_t:F2}s] bank={_pilot.DebugBankActualDeg,7:F1}° tgt={_pilot.DebugBankTargetDeg,7:F1}° err={rollErr,6:F1}° demand={_pilot.DebugBankDemandDeg,7:F1}° mode={(_pilot.DebugTurnModeWeight > 0.5f ? "ROLL" : "YAW")} rCmd={_pilot.LastRollCmdDeg,6:F1}° bRate={_pilot.DebugBankRateDegPerSec,7:F1}°/s | noseElev={noseElev,6:F1}° noseHdg={headingDeg,6:F1}° pCmd={_pilot.LastPitchCmdDeg,6:F1}° pRate={_pilot.DebugPitchRateDegPerSec,7:F1}°/s G={_fm.LoadFactorG:F2} spd={_fm.Velocity.Length():F0}");
+            float yawRate = Mathf.RadToDeg(_fm.AngularVelocity.Y);
+            GD.Print($"[PROBE {phase} t={_t:F2}s] bank={_pilot.DebugBankActualDeg,7:F1}° tgt={_pilot.DebugBankTargetDeg,7:F1}° err={rollErr,6:F1}° demand={_pilot.DebugBankDemandDeg,7:F1}° mode={(_pilot.DebugTurnModeWeight > 0.5f ? "ROLL" : "YAW")} rCmd={_pilot.LastRollCmdDeg,6:F1}° bRate={_pilot.DebugBankRateDegPerSec,7:F1}°/s | noseElev={noseElev,6:F1}° noseHdg={headingDeg,6:F1}° yawErr={_pilot.DebugYawOffsetDeg,6:F1}° pCmd={_pilot.LastPitchCmdDeg,6:F1}° pRate={_pilot.DebugPitchRateDegPerSec,7:F1}°/s yCmd={_pilot.LastYawCmdDeg,6:F1}° yRate={yawRate,6:F1}°/s G={_fm.LoadFactorG:F2} spd={_fm.Velocity.Length():F0}");
         }
     }
 
