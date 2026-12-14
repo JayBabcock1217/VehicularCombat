@@ -133,6 +133,21 @@ public partial class Pilot : VehicleComponent
     /// the nine PID gains above.</summary>
     [Export] public float AimOnRangeDeg { get; set; } = 5f;
 
+    /// <summary>Speed-scheduled cone: the radius shrinks as speed rises, so at
+    /// high speed a smaller lateral error hands the turn to the ROLL axis
+    /// (lift vectoring) instead of the weak high-speed rudder. Rationale: the
+    /// rudder's turning authority falls off with speed while a banked turn's
+    /// stays strong, so the cone should narrow with speed. The effective radius
+    /// is AimOnRangeDeg × scheduleFactor(v), where scheduleFactor =
+    /// (ConeScheduleRefSpeed / v)² clamped to [ConeScheduleMin, ConeScheduleMax].
+    /// 0 = off (cone stays at AimOnRangeDeg).</summary>
+    [Export] public float ConeScheduleRefSpeed { get; set; } = 200f;
+    /// <summary>Clamp on the cone's schedule factor: min stops the cone from
+    /// collapsing to zero at very high speed, max stops it growing past the
+    /// base radius at very low speed.</summary>
+    [Export] public float ConeScheduleMin { get; set; } = 0.2f;
+    [Export] public float ConeScheduleMax { get; set; } = 1.0f;
+
     /// <summary>Hysteresis band (deg) around the cone radius: the gate flips to
     /// ROLL mode only past (cone + hyst/2) and back to YAW mode only below
     /// (cone − hyst/2), so an aim hovering at the cone edge can't chatter the
@@ -778,20 +793,41 @@ public partial class Pilot : VehicleComponent
         // symmetric band lets the gate re-trigger on every swing (each flip
         // slams the pitch command 0 ↔ full — "the elevator resetting over and
         // over"). The wide band spans the whole turn swing.
-        float hyst = Mathf.Max(TurnModeHysteresisDeg, 0f) * 0.5f;
         float lateralErrDeg = Mathf.Abs(yawOffsetDeg);
+
+        // SPEED-SCHEDULED CONE: at high speed the rudder's turning authority
+        // falls off while a banked turn's stays strong, so the cone narrows
+        // with speed — a smaller lateral error hands the turn to the roll axis
+        // (lift vectoring) before the weak rudder is asked to do the work.
+        float coneRadius = AimOnRangeDeg;
+        float coneScale = 1f;
+        if (ConeScheduleRefSpeed > 1e-3f)
+        {
+            float v = fm.Velocity.Length();
+            if (v > 1e-3f)
+            {
+                float f = (ConeScheduleRefSpeed / v) * (ConeScheduleRefSpeed / v);
+                coneScale = Mathf.Clamp(f, ConeScheduleMin, ConeScheduleMax);
+                coneRadius = AimOnRangeDeg * coneScale;
+            }
+        }
+        // The hysteresis band scales WITH the cone: a fixed ±15° band is far
+        // wider than the 5° cone, so it would swallow the schedule entirely
+        // (the flip threshold stays at cone+15° no matter how small the cone
+        // gets). Scaling it keeps the band proportional to the cone radius.
+        float hyst = Mathf.Max(TurnModeHysteresisDeg, 0f) * 0.5f * coneScale;
         bool gateRoll;
         if (TurnModeUsingRoll)
         {
             // In ROLL mode: stay until the lateral error is genuinely back
             // inside the cone (well below the edge).
-            gateRoll = lateralErrDeg > AimOnRangeDeg - hyst;
+            gateRoll = lateralErrDeg > coneRadius - hyst;
         }
         else
         {
             // In YAW mode: flip to ROLL only when the lateral error is clearly
             // outside the cone.
-            gateRoll = lateralErrDeg > AimOnRangeDeg + hyst;
+            gateRoll = lateralErrDeg > coneRadius + hyst;
         }
         float gateTarget = gateRoll ? 1f : 0f;
         if (!float.IsNaN(_forcedTurnModeRoll)) gateTarget = _forcedTurnModeRoll;
