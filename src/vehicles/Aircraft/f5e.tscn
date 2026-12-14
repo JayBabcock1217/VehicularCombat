@@ -53,6 +53,7 @@ ChordStart = 0.0
 ChordEnd = 0.3
 SpanStart = 0.5
 MinDeflectionDeg = -25.0
+ServoRateDegPerSec = 180.0
 PilotAxis = 2
 metadata/_custom_type_script = "uid://xbv08o612bbr"
 
@@ -120,6 +121,7 @@ script = ExtResource("7_j7pfi")
 Label = "Elevator"
 Kind = 3
 ChordStart = 0.0
+MinDeflectionDeg = -30.0
 ServoRateDegPerSec = 180.0
 PilotAxis = 1
 EffectSign = -1.0
@@ -170,12 +172,6 @@ roughness = 0.4
 radius = 0.12
 height = 0.24
 
-[sub_resource type="Curve" id="Curve_7btnl"]
-_limits = [0.0, 1.0, 0.0, 1024.0]
-_data = [Vector2(0, 0.9999999), 0.0, 4.2088795e-05, 0, 0, Vector2(1024, 1), 4.9056933e-05, 0.0, 0, 0]
-point_count = 2
-metadata/_snap_count = 2
-
 [sub_resource type="Resource" id="Resource_0t55w"]
 script = ExtResource("4_stats")
 
@@ -196,13 +192,14 @@ CdCurve = SubResource("Curve_v437j")
 
 [sub_resource type="Resource" id="Resource_vmp28"]
 script = ExtResource("7_j7pfi")
+Label = "Rudder"
 Kind = 4
 ChordStart = 0.0
-ChordEnd = 0.2
-MinDeflectionDeg = -25.0
+ChordEnd = 0.4
+MaxDeflectionDeg = 40.0
+MinDeflectionDeg = -40.0
 ServoRateDegPerSec = 250.0
 PilotAxis = 3
-EffectSign = -1.0
 metadata/_custom_type_script = "uid://xbv08o612bbr"
 
 [sub_resource type="Resource" id="Resource_6lihf"]
@@ -295,10 +292,12 @@ script = ExtResource("4_stats")
 [node name="F5E" unique_id=1664919905 instance=ExtResource("1_airplane")]
 
 [node name="FlightModel" parent="." index="0" unique_id=771002331]
-BaselineDragCoef = 0.15
-AngularDamping = 2.0
-YawStiffness = 1.0
-YawRateDampingRatio = 3.0
+BaselineDragCoef = 0.045
+YawAngularDamping = 8.0
+RollAngularDamping = 2.0
+YawStiffness = 0.5
+YawRateDampingRatio = 0.5
+RudderDirectMoment = 2.0
 
 [node name="F-5E" parent="." index="1" unique_id=142024837 instance=ExtResource("2_hc548")]
 
@@ -408,21 +407,21 @@ mesh = SubResource("SphereMesh_pti37")
 script = ExtResource("8_vmp28")
 PitchKp = 1.2
 PitchKi = 0.35
-RollKp = 0.0
+PitchKd = 0.5
+RollKp = 0.072000004
 RollKi = 0.0
-RollKd = 0.0
-YawKp = 0.0
-YawKi = 0.0
-YawKd = 0.0
+RollKd = 0.080000006
+YawKp = 0.6
+YawKi = 0.15
+YawKd = 0.5
 MaxCommandDeg = 45.0
-CommandRateDegPerSec = 240.0
-MaxBankDeg = 60.0
+MaxPitchCommandDeg = 8.0
+CommandRateDegPerSec = 60.0
 CrosshairTexture = ExtResource("9_o06fr")
 HeadingTexture = ExtResource("10_7btnl")
 CrosshairScale = 0.25
 HeadingScale = 0.25
 PivotUp = 5.0
-ResponseCurve = SubResource("Curve_7btnl")
 Stats = SubResource("Resource_0t55w")
 metadata/_custom_type_script = "uid://bry7wi3sgg024"
 

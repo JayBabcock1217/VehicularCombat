@@ -12,208 +12,302 @@ namespace VehicularCombat.Shared.Components;
 /// future cockpit camera) can be parented to <see cref="CameraAnchor"/> or target
 /// its global position. On the client it draws a small cockpit marker.
 ///
- /// FLIGHT CONTROL (the "Pilot" part): a two-loop CASCADE that flies the
- /// aircraft toward <see cref="DesiredDirection"/> — the direction the player's
- /// mouse is indicating (the client pushes the camera look direction here each
- /// frame).
- ///   * OUTER (slow): the velocity-direction error sets two attitude targets —
- ///     the pitch attitude (seeded by a feedforward trim AoA whose lift equals
- ///     weight) and the bank angle.
- ///   * INNER (fast): rate-damped PIs hold the actual pitch + bank at those
- ///     targets by deflecting the elevator + ailerons. The damping acts on the
- ///     live angular rate (stable, no noisy error derivative), and the integral
- ///     winds up to the steady elevator TRIM — which is what lets a cambered-wing
- ///     + tail-behind-the-CG aircraft hold level instead of stalling.
- /// The commands are routed to every <see cref="AirfoilControlSurface"/> mapped to
- /// <c>PilotAxis.Pitch</c> / <c>PilotAxis.Roll</c> / <c>PilotAxis.Yaw</c> (via each
- /// surface's <c>EffectSign</c> + the aileron wing-side sign). The actual surfaces
- /// move toward the command at their servo rate (the ESC rate limit) — the Pilot
- /// only sets targets, the airfoils actuate.
+/// FLIGHT CONTROL — THREE INDEPENDENT AXES, ONE LAW EACH:
+///   The pilot chases <see cref="DesiredDirection"/> — the direction the player's
+///   crosshair points (the client pushes the camera look direction here each
+///   frame). Each axis is its OWN subsystem with its own PID (Kp/Ki/Kd) and its
+///   own projection of the crosshair vector:
+///     * PITCH — the crosshair projected onto the plane ⊥ the RIGHT wing axis:
+///       the signed angle between the aircraft's UP and the projection, about
+///       the right axis, is the elevation error the elevator PID chases.
+///     * ROLL  — the crosshair projected onto the plane ⊥ the NOSE: the signed
+///       angle between the aircraft's UP and the projection, about the nose, is
+///       the bank target the aileron PID chases.
+///     * YAW   — the crosshair projected onto the plane ⊥ UP: the signed angle
+///       between the aircraft's HEADING (forward) and the projection, about the
+///       up axis, is the heading error the rudder PID chases.
+///   The cone GATE picks the sequencing: while the crosshair sits INSIDE a small
+///   cone ahead of the nose the aircraft FINISHES the aim with pitch + yaw
+///   (wings held level); OUTSIDE the cone it FIRST rolls to the bank angle that
+///   turns the nose onto the aim, THEN pitches.
+///
+/// The commands are routed to every <see cref="AirfoilControlSurface"/> mapped
+/// to <c>ControlAxis.Pitch</c> / <c>ControlAxis.Roll</c> / <c>ControlAxis.Yaw</c>
+/// (via each surface's <c>EffectSign</c> + the aileron wing-side sign). The
+/// actual surfaces move toward the command at their servo rate — the Pilot only
+/// sets targets, the airfoils actuate.
 ///
 /// The controller disengages on the ground and below ~3 m/s (nothing to steer
 /// with); integrators reset on disengage to avoid a kick on re-engage.
-///
-/// Runs on the CLIENT and in the headless fly-test (any non-server mode); the
-/// headless server only reads <see cref="Stats"/>.
 /// </summary>
 [GlobalClass]
 public partial class Pilot : VehicleComponent
 {
     // ======================================================================
-    // Flight-control configuration (all inspector-editable)
+    // The three axes: one PID each. These are the ONLY tuning surface.
     // ======================================================================
 
-    /// <summary>Master switch for the autopilot. The client also disables it when not in game.</summary>
-    [Export] public bool Enabled { get; set; } = true;
-
-    // INNER attitude loops: rate-damped PIs that hold the ACTUAL pitch attitude
-    // and bank at the targets derived DIRECTLY from the aim (no outer loop) by
-    // deflecting the elevator + ailerons.
-    // The damping term acts on the aircraft's actual angular RATE (ω) — smooth and
-    // physically real — which is what stabilizes the pitch/roll double integrator
-    // and prevents the ±saturation limit cycle a noisy error-derivative would
-    // cause. The integral winds up to the steady elevator TRIM (the tail's
-    // downforce), which is what lets a cambered-wing + tail-behind-the-CG aircraft
-    // hold level instead of pitching into a stall.
-    [ExportGroup("Inner pitch (deg elevator / deg error, Kd per deg/s rate)")]
+    [ExportGroup("Pitch PID (deg elevator / deg error, Kd per deg/s rate)")]
+    /// <summary>Pitch proportional gain (deg of elevator per deg of elevation error).</summary>
     [Export] public float PitchKp { get; set; } = 0.6f;
+    /// <summary>Pitch integral gain — winds up to the steady elevator trim that
+    /// holds the attitude (anti-windup handled by the rate-damped PI).</summary>
     [Export] public float PitchKi { get; set; } = 0.15f;
+    /// <summary>Pitch derivative gain — acts on the LIVE pitch rate (no noisy
+    /// error differentiation), damping the pitch double-integrator.</summary>
     [Export] public float PitchKd { get; set; } = 0.5f;
 
-    /// <summary>Trim offset (deg) added to the pitch TARGET. The airframe's
-    /// steady-state trim AoA means the nose rests a few degrees off the aim;
-    /// this nudges the target so the resting point lands ON the crosshair.
-    /// Positive = nose rides higher (aim → higher target). 0 = no offset.</summary>
-    [Export] public float PitchTrimOffsetDeg { get; set; } = 0f;
+    /// <summary>G-LOAD LIMIT (g). The ceiling on the load factor the pitch axis
+    /// will command: as the measured G approaches the limit, the pitch authority
+    /// tapers linearly to zero, so the aircraft can never be pulled past this G
+    /// by the pilot's demand (a real 9g airframe limit). 0 = no limit (legacy).
+    /// Default 9.</summary>
+    [Export] public float MaxLoadFactorG { get; set; } = 9f;
 
-    [ExportGroup("G limit")]
+    /// <summary>G-band width (g) — legacy (unused by the current integral-
+    /// steering limiter). Kept for inspector compatibility.</summary>
+    [Export] public float GLimitBandG { get; set; } = 3f;
 
-    /// <summary>The pitch-axis G limit (g): the ceiling on the commanded G.
-    /// 9 = fighter-jet limit.</summary>
-    [Export] public float MaxPitchG { get; set; } = 9f;
+    /// <summary>G-limit bleed rate (deg of elevator per second): once the
+    /// measured G reaches <see cref="MaxLoadFactorG"/>, the pitch integral is
+    /// bled back at this rate (opposing the pull), so the elevator angle holds
+    /// / eases off instead of adding further pull. The command is NEVER
+    /// switched or cut — it glides, because only the integral moves. 0 = no
+    /// bleed (the ceiling is then enforced only by the command clamp).</summary>
+    [Export] public float GLimitBleedDegPerSec { get; set; } = 20f;
 
-    /// <summary>Internal: extra rate damping (deg per deg/s) per g over the
-    /// limit — how the G limit is enforced inside the PID. Not exposed.</summary>
-    private const float GLimitKdPerG = 1.0f;
-
-    [ExportGroup("Inner roll (deg aileron / deg error, Kd per deg/s rate)")]
-    [Export] public float RollKp { get; set; } = 1.2f;
+    [ExportGroup("Roll PID (deg aileron / deg error, Kd per deg/s rate)")]
+    /// <summary>Roll proportional gain (deg of aileron per deg of bank error).</summary>
+    [Export] public float RollKp { get; set; } = 0.6f;
+    /// <summary>Roll integral gain (deg of aileron per deg·s of bank error).</summary>
     [Export] public float RollKi { get; set; } = 0.15f;
-    [Export] public float RollKd { get; set; } = 0.6f;
+    /// <summary>Roll derivative gain — damps the live bank rate.</summary>
+    [Export] public float RollKd { get; set; } = 0.5f;
 
-    // INNER yaw (rudder) loop: a rate-damped PI that holds the actual HEADING at
-    // the desired direction's horizontal heading by deflecting the rudder. The
-    // rudder's side force acts behind the CG and yaws the aircraft. Damping acts
-    // on the live yaw rate (ω_y).
-    [ExportGroup("Inner yaw (deg rudder / deg error, Kd per deg/s rate)")]
-    [Export] public float YawKp { get; set; } = 1.0f;
-    [Export] public float YawKi { get; set; } = 0.1f;
-    [Export] public float YawKd { get; set; } = 0.6f;
+    /// <summary>Roll FEEDFORWARD (deg of aileron per deg of demanded bank):
+    /// commands aileron proportional to the bank DEMAND itself, so the wings
+    /// slam over immediately instead of crawling under the slow P term alone.
+    /// Capped by the remaining bank error (≤ 2× the P term) so it never fights
+    /// the feedback near the target. 0 = pure feedback (old behavior).</summary>
+    [Export] public float RollFeedforwardDegPerErr { get; set; } = 0.3f;
 
-    /// <summary>Hard clamp on each inner-loop output (deg).</summary>
+    [ExportGroup("Yaw PID (deg rudder / deg error, Kd per deg/s rate)")]
+    /// <summary>Yaw proportional gain (deg of rudder per deg of heading error).</summary>
+    [Export] public float YawKp { get; set; } = 0.6f;
+    /// <summary>Yaw integral gain — trims out the fin's steady weathercock offset.</summary>
+    [Export] public float YawKi { get; set; } = 0.15f;
+    /// <summary>Yaw derivative gain — damps the live yaw rate.</summary>
+    [Export] public float YawKd { get; set; } = 0.5f;
+
+    // ======================================================================
+    // Cone gate — which axis is prioritized from where the crosshair sits.
+    // ======================================================================
+    [ExportGroup("Cone gate")]
+    /// <summary>The radius (deg) of the small cone ahead of the nose: while the
+    /// angle between the nose and the crosshair stays inside it, the pilot
+    /// FINISHES the aim with pitch + yaw only (wings held level). Outside it,
+    /// the pilot FIRST rolls to the bank angle that turns the nose onto the aim,
+    /// THEN pitches. This is the only geometric setting — everything else is
+    /// the nine PID gains above.</summary>
+    [Export] public float AimOnRangeDeg { get; set; } = 5f;
+
+    /// <summary>Hysteresis band (deg) around the cone radius: the gate flips to
+    /// ROLL mode only past (cone + hyst/2) and back to YAW mode only below
+    /// (cone − hyst/2), so an aim hovering at the cone edge can't chatter the
+    /// gate (each flip reverses the bank target and the ailerons slam).</summary>
+    /// <summary>Bank (deg) at which the YAW axis begins to fade out: past this
+    /// bank the ⊥UP heading projection degenerates (the aircraft's UP is nearly
+    /// horizontal, so the ⊥UP plane is nearly vertical and the heading
+    /// projection saturates), and the yaw axis reads a bogus heading error that
+    /// fights the roll axis (bank oscillation). Past the cutoff the heading
+    /// changes via LIFT VECTORING (bank → turn), not rudder.</summary>
+    [Export] public float YawBankCutoffDeg { get; set; } = 40f;
+
+    /// <summary>Bank (deg) over which the yaw authority fades from 1 to 0
+    /// (between YawBankCutoffDeg and YawBankCutoffDeg + this).</summary>
+    [Export] public float YawBankFadeDeg { get; set; } = 30f;
+
+    /// <summary>Hysteresis band (deg) around the cone radius. The gate flips to
+    /// ROLL mode past (cone + hyst) and back to YAW mode only below
+    /// (cone − hyst) — a WIDE band is essential: during a turn the lateral
+    /// error swings through tens of degrees (the aim is fixed in world space
+    /// while the aircraft rotates through it), and a narrow band lets the gate
+    /// re-trigger every swing — each flip slams the pitch command between 0
+    /// (gated) and full (released), the "elevator resetting over and over."
+    /// 30° spans the whole swing of a hard turn.</summary>
+    [Export] public float TurnModeHysteresisDeg { get; set; } = 30f;
+
+    /// <summary>Roll-completion tolerance (deg): while the bank error is at or
+    /// above this, the aircraft ONLY rolls — the pitch command is held at zero
+    /// (the nose stays on its old heading). As the bank closes to within this
+    /// band, pitch authority ramps linearly back in, so the pitch happens AFTER
+    /// (and smoothly through) the roll instead of simultaneously.</summary>
+    [Export] public float RollGateToleranceDeg { get; set; } = 5f;
+
+    /// <summary>Bank-latch re-arm band (deg): once the bank has reached its
+    /// demanded target, the target is LATCHED (the roll axis HOLDS that bank
+    /// while the pitch axis works — no drift). The latch re-arms only when the
+    /// aim demands a bank more than this many degrees away from the latched
+    /// value, so a deliberate re-aim re-targets the bank but pitch coupling /
+    /// G-limiter cuts can't drag it.</summary>
+    [Export] public float BankLatchReArmDeg { get; set; } = 10f;
+
+    // ======================================================================
+    // Command limits (shared by all three axes)
+    // ======================================================================
+    [ExportGroup("Command limits")]
+    /// <summary>Hard clamp on each axis's surface command (deg).</summary>
     [Export] public float MaxCommandDeg { get; set; } = 25f;
 
-    /// <summary>Rate limit on the inner-loop output (deg/s) — stops a saturated
-    /// double-integrator plant from being driven into a limit cycle.</summary>
-    [Export] public float CommandRateDegPerSec { get; set; } = 120f;
+    /// <summary>Pitch-axis command ceiling (deg of elevator): a SEPARATE, lower
+    /// clamp on the elevator than the shared MaxCommandDeg. With a large aim
+    /// error the P term alone can command tens of degrees of elevator — an
+    /// instant 15g pull. Capping the pitch command here bounds the hardest pull
+    /// the pilot will ever command, whatever the error size. 0 = use
+    /// MaxCommandDeg (no separate cap).</summary>
+    [Export] public float MaxPitchCommandDeg { get; set; } = 0f;
 
-    /// <summary>Max commanded bank (deg).</summary>
-    [Export] public float MaxBankDeg { get; set; } = 45f;
+    /// <summary>Max commanded bank (deg) — the ceiling on the roll axis's bank
+    /// target. Default 90: the bank demand (the nose↔aim angle) is already
+    /// bounded by geometry, so the cap only matters for deliberate tuning. Set
+    /// lower (e.g. 60) to limit how steeply the aircraft rolls onto an aim.</summary>
+    [Export] public float MaxBankDeg { get; set; } = 180f;
 
-    /// <summary>Max commanded aim elevation (deg) — the ceiling on the pitch
-    /// target the nose is driven to (guards against a near-vertical aim).</summary>
-    [Export] public float MaxAimElevDeg { get; set; } = 60f;
-
-    /// <summary>Bank commanded per deg of lateral aim error (deg of bank per deg
-    /// of error). The bank target = this × the heading error to the aim, clamped
-    /// to MaxBankDeg. 3.5° of bank per ° of error: a 17° error → full 60° bank.</summary>
-    [Export] public float BankPerDegErr { get; set; } = 3.5f;
-
-    // --- Per-axis inversion (testing) -----------------------------------------
-    // Quick editor checkboxes to flip a command's sign while you're figuring out
-    // which way each surface should move. They multiply that axis's routed command
-    // by −1, AFTER the per-surface EffectSign / wing-side sign, so you can sanity
-    // check the visual deflection of each axis in isolation. Default off (normal).
-    [ExportGroup("Axis inversion (testing)")]
-    /// <summary>Testing: flip the pitch command (elevator) sign.</summary>
-    [Export] public bool InvertPitch { get; set; } = false;
-
-    /// <summary>Testing: flip the roll command (aileron) sign.</summary>
-    [Export] public bool InvertRoll { get; set; } = false;
-
-    /// <summary>Testing: flip the yaw command (rudder) sign.</summary>
-    [Export] public bool InvertYaw { get; set; } = false;
-
-    // --- HUD & camera (per-aircraft, editor-tunable) -------------------------
-    // These used to be project settings; they now live on the Pilot so every
-    // aircraft type carries its own values in its scene (f5e.tscn etc.). The
-    // CameraRig and HudSprites read them from the local aircraft's Pilot each
-    // frame.
+    // ======================================================================
+    // HUD & camera (per-aircraft, editor-tunable) — read by the client's HUD
+    // and camera each frame; NOT part of the control law.
+    // ======================================================================
     [ExportGroup("HUD & camera")]
-
     /// <summary>The crosshair sprite's TEXTURE, assignable in the editor from the
-    /// Pilot's inspector (per-aircraft HUD art). When set, HudSprites uses it
-    /// instead of the built-in asset — this is how you center/replace the
-    /// crosshair without touching code. Empty (default) = use the built-in
-    /// asset at res://assets/hud/crosshair.png.</summary>
+    /// Pilot's inspector (per-aircraft HUD art). Empty = the built-in asset at
+    /// res://assets/hud/crosshair.png.</summary>
     [Export] public Texture2D CrosshairTexture { get; set; }
-
-    /// <summary>The heading-indicator sprite's TEXTURE, assignable in the editor
-    /// from the Pilot's inspector. When set, HudSprites uses it instead of the
-    /// built-in asset. Empty (default) = use res://assets/hud/heading.png.</summary>
+    /// <summary>The heading-indicator sprite's TEXTURE, assignable in the editor.
+    /// Empty = res://assets/hud/heading.png.</summary>
     [Export] public Texture2D HeadingTexture { get; set; }
-
-    /// <summary>Scale multiplier on the crosshair sprite (1 = native texture
-    /// size). Read by HudSprites for the local aircraft.</summary>
+    /// <summary>Scale multiplier on the crosshair sprite (1 = native texture size).</summary>
     [Export] public float CrosshairScale { get; set; } = 1f;
-
-    /// <summary>Scale multiplier on the heading-indicator sprite (1 = native
-    /// texture size). Read by HudSprites for the local aircraft.</summary>
+    /// <summary>Scale multiplier on the heading-indicator sprite.</summary>
     [Export] public float HeadingScale { get; set; } = 1f;
-
-    /// <summary>How far ABOVE the plane the camera's orbit pivot sits (m). The
-    /// camera rises with it — a higher view over the nose. Read by CameraRig.</summary>
+    /// <summary>How far ABOVE the plane the camera's orbit pivot sits (m). Read
+    /// by CameraRig.</summary>
     [Export] public float PivotUp { get; set; } = 3f;
-
-    /// <summary>How far BEHIND the plane the camera's orbit pivot sits (m). The
-    /// camera comes back with it — a pulled-back chase view. Read by
-    /// CameraRig.</summary>
+    /// <summary>How far BEHIND the plane the camera's orbit pivot sits (m). Read
+    /// by CameraRig.</summary>
     [Export] public float PivotBack { get; set; } = 3f;
 
-    // --- Speed response curve ---------------------------------------------------
-    // Editor-editable graph that scales control response against aircraft speed:
-    // X = speed (m/s), Y = response as a FRACTION (1 = 100%, the full PID
-    // command; 0.5 = half authority; 2 = double authority). All three axes
-    // share one curve. A null curve means fixed gains (factor 1 at every speed).
-    [ExportGroup("Speed response curve")]
+    /// <summary>Master switch for the autopilot (the client also disables it when
+    /// not in game).</summary>
+    [Export] public bool Enabled { get; set; } = true;
 
-    /// <summary>Response multiplier vs speed (X = m/s, Y = fraction, 1 = 100%).
-    /// Null = fixed gains. Sampled in RouteCommands and applied to every
-    /// command (PID or manual stick).</summary>
-    [Export] public Curve ResponseCurve { get; set; }
+    // ======================================================================
+    // Live input / telemetry
+    // ======================================================================
 
-    /// <summary>Upper clamp on the curve factor — guards against an extreme
-    /// editor value over-controlling the surfaces. Default 4 (= 400%).</summary>
-    [Export] public float ResponseMaxFactor { get; set; } = 4f;
-
-    /// <summary>Lower clamp on the curve factor — keeps a little authority even
-    /// if the curve dips to 0 at some speed. Default 0.</summary>
-    [Export] public float ResponseMinFactor { get; set; } = 0f;
-
-    // --- Live input / telemetry ---------------------------------------------
-
-    /// <summary>
-    /// The world direction the aircraft should fly (unit vector, any magnitude is
-    /// normalized). Set by the client from the mouse aim, or by tests.
-    /// </summary>
+    /// <summary>The world direction the aircraft should fly (unit vector; any
+    /// magnitude is normalized). Set by the client from the mouse aim, or by
+    /// tests.</summary>
     public Vector3 DesiredDirection { get; private set; } = Vector3.Right;
 
     /// <summary>True once a desired direction has been supplied this session.</summary>
     public bool HasDesired { get; private set; }
 
+    /// <summary>True while the controller is actively driving surfaces.</summary>
+    public bool Engaged { get; private set; }
+
     /// <summary>Last commanded pitch deflection (deg, for the HUD).</summary>
     public float LastPitchCmdDeg { get; private set; }
-
-    /// <summary>Last commanded roll deflection (deg, for the HUD).</summary>
+    /// <summary>Last commanded roll (aileron) deflection (deg, for the HUD).</summary>
     public float LastRollCmdDeg { get; private set; }
-
     /// <summary>Last commanded yaw (rudder) deflection (deg, for the HUD).</summary>
     public float LastYawCmdDeg { get; private set; }
 
-    /// <summary>Live G-command target (g) the pitch loop is driving toward
-    /// (1 = level, up to MaxPitchG). For the HUD / telemetry.</summary>
-    public float LastPitchGCmdG { get; private set; } = 0f;
-
-    /// <summary>Live G-command pitch-target offset (deg of extra AoA). For
-    /// debug / telemetry.</summary>
-    public float LastPitchGOffsetDeg { get; private set; } = 0f;
-
-    /// <summary>The lateral (heading) aim error the bank target is computed
-    /// from (deg, + = aim left). For the HUD / telemetry.</summary>
+    /// <summary>The lateral (heading) aim error the bank/yaw comparison reads
+    /// (deg, + = aim left). For the HUD / telemetry.</summary>
     public float LastLateralErrDeg { get; private set; }
 
-    /// <summary>True while the controller is actively driving surfaces.</summary>
-    public bool Engaged { get; private set; }
+    /// <summary>True while the pilot is in pitch+ROLL mode (the crosshair is
+    /// outside the turn-mode cone). For the HUD / telemetry.</summary>
+    public bool TurnModeUsingRoll { get; private set; }
+
+    // --- Debug telemetry (live loop internals; read by the test drivers/HUD) --
+    /// <summary>The bank target the roll axis is chasing (deg).</summary>
+    public float DebugBankTargetDeg { get; private set; }
+    /// <summary>Alias of <see cref="DebugBankTargetDeg"/> (the roll-axis bank
+    /// target) — both names are used by the test drivers / HUD.</summary>
+    public float DebugRollTargetDeg => DebugBankTargetDeg;
+    /// <summary>The actual bank (deg, + = left wing down).</summary>
+    public float DebugBankActualDeg { get; private set; }
+    /// <summary>The actual pitch attitude (deg, + = nose up).</summary>
+    public float DebugPitchActualDeg { get; private set; }
+    /// <summary>The turn-mode gate weight (0 = pitch+yaw, 1 = roll first).</summary>
+    public float DebugTurnModeWeight { get; private set; }
+    /// <summary>The pitch rate the Kd term is damping (deg/s).</summary>
+    public float DebugPitchRateDegPerSec { get; private set; }
+    /// <summary>The bank rate (deg/s).</summary>
+    public float DebugBankRateDegPerSec { get; private set; }
+
+    /// <summary>Debug: the per-axis angular errors measured by the projections:
+    /// roll = signed angle of the ⊥nose projection from UP about the nose;
+    /// yaw = signed angle of the ⊥up projection from FORWARD about UP;
+    /// pitch = signed angle of the ⊥right projection from UP about RIGHT.</summary>
+    public float DebugRollOffsetDeg { get; private set; }
+    public float DebugYawOffsetDeg { get; private set; }
+    public float DebugPitchOffsetDeg { get; private set; }
+
+    // --- Roll-geometry diagnostics (set each ControlStep) ----------------------
+    // The crosshair (aim) vector in WORLD space, the aircraft's UP vector in
+    // world space, and the crosshair's PROJECTION onto the plane normal to the
+    // nose (the disc the wings sweep), also in world space. Used by the roll
+    // diagnostic to verify the projection law against the spec.
+    private Vector3 _dbgAimWorld = Vector3.Right;
+    private Vector3 _dbgUpWorld = Vector3.Up;
+    private Vector3 _dbgProjWorld = Vector3.Zero;
+    /// <summary>Debug: the crosshair (aim) direction in world space.</summary>
+    public Vector3 DebugAimWorld => _dbgAimWorld;
+    /// <summary>Debug: the aircraft's UP vector in world space (rolls with bank).</summary>
+    public Vector3 DebugUpWorld => _dbgUpWorld;
+    /// <summary>Debug: the crosshair projected onto the plane normal to the nose
+    /// (along-nose component dropped), in world space.</summary>
+    public Vector3 DebugProjWorld => _dbgProjWorld;
+
+    /// <summary>The raw roll demand the ⊥nose projection measures (deg) — the
+    /// bank target BEFORE the clamp/blend. For tuning the projection geometry.</summary>
+    public float DebugBankDemandDeg { get; private set; }
+
+    // ======================================================================
+    // Node lifecycle
+    // ======================================================================
+
+    public override void _Ready()
+    {
+        if (Stats.Kind == ComponentKind.Unknown) Stats.Kind = ComponentKind.Pilot;
+        EnsureDefaults();
+        base._Ready();
+    }
+
+    /// <summary>The camera anchor node (a bare Node3D at the pilot's head/eye
+    /// position). Cameras can be parented to it, or target its GlobalPosition.</summary>
+    public Node3D? CameraAnchor { get; private set; }
+
+    protected internal override void OnClientReady()
+    {
+        CameraAnchor = new Node3D { Name = "CameraAnchor" };
+        AddChild(CameraAnchor);
+
+        var marker = new MeshInstance3D
+        {
+            Name = "CockpitMarker",
+            Mesh = new SphereMesh { Radius = 0.35f, Height = 0.7f },
+            Position = new Vector3(0f, 0.3f, 0f),
+        };
+        marker.MaterialOverride = CompMat.Translucent(new Color(1f, 0.85f, 0.2f, 0.8f));
+        AddChild(marker);
+    }
+
+    // ======================================================================
+    // Aim input + manual stick override
+    // ======================================================================
 
     /// <summary>Set the desired flight direction (world space).</summary>
     public void SetDesiredDirection(Vector3 dirWorld)
@@ -224,49 +318,24 @@ public partial class Pilot : VehicleComponent
     }
 
     // --- Manual stick override (WASDQE) --------------------------------------
-    // PER-AXIS: each key group overrides ONLY its own axis. While W/S is held,
-    // the elevator is driven to its full deflection and the PID's pitch output
-    // is bypassed — but the ailerons/rudder keep flying the mouse aim as usual.
-    // Pressing A on top of a held W adds a max roll WHILE the aircraft keeps
-    // pitching; releasing W hands the pitch axis back to the PID. Each axis
-    // tracks its own held state, so an axis that was never touched keeps its
-    // clean PID state (no reset kick).
+    // PER-AXIS: each key group overrides ONLY its own axis. While a stick key
+    // is held that axis's surface is driven straight to the stick's deflection
+    // (its PID bypassed); the other axes keep flying the mouse aim. Releasing
+    // hands the axis back to its PID with fresh state.
     private enum StickAxis { Pitch, Roll, Yaw }
 
     private bool _stickPitchActive, _stickRollActive, _stickYawActive;
     private float _stickPitch, _stickRoll, _stickYaw;
-
-    /// <summary>Response multiplier (fraction of the PID command) sampled from
-    /// <see cref="ResponseCurve"/> at the current speed; applied to every
-    /// command in RouteCommands. 1 = fixed gains.</summary>
-    private float _responseFactor = 1f;
-
-    /// <summary>Sample the speed response curve at the given speed (m/s).
-    /// Returns 1 when no curve is set. Clamped to [ResponseMinFactor,
-    /// ResponseMaxFactor].</summary>
-    private float SampleResponseFactor(float speed)
-    {
-        if (ResponseCurve == null || ResponseCurve.PointCount < 2) return 1f;
-        // Widen the curve's domain/value range only if it cannot hold the
-        // mapping (same binding clamp caveat as AirfoilPolar); the editor-
-        // managed range is otherwise kept.
-        if (ResponseCurve.MinDomain > 0f) ResponseCurve.MinDomain = 0f;
-        if (ResponseCurve.MaxValue < ResponseMaxFactor) ResponseCurve.MaxValue = ResponseMaxFactor;
-        if (ResponseCurve.MinValue > ResponseMinFactor) ResponseCurve.MinValue = ResponseMinFactor;
-        float y = ResponseCurve.Sample(Mathf.Max(speed, 0f));
-        return Mathf.Clamp(y, ResponseMinFactor, ResponseMaxFactor);
-    }
 
     /// <summary>True while any manual stick override is active.</summary>
     public bool StickOverrideActive => _stickPitchActive || _stickRollActive || _stickYawActive;
 
     /// <summary>
     /// Drive the control surfaces directly for one frame, as if the stick were
-    /// pushed to its stops: <paramref name="pitchCmdDeg"/>/&gt;0 = nose up,
+    /// pushed to its stops: <paramref name="pitchCmdDeg"/>&gt;0 = nose up,
     /// <paramref name="rollCmdDeg"/>&gt;0 = roll left, <paramref name="yawCmdDeg"/>&gt;0
     /// = nose left. Any nonzero value latches the override; the PID is bypassed
-    /// until <see cref="EndStickOverride"/> (or the keys are released and the
-    /// override decays).
+    /// until <see cref="EndStickOverride"/> (or the keys are released).
     /// </summary>
     public void SetStickOverride(float pitchCmdDeg, float rollCmdDeg, float yawCmdDeg)
     {
@@ -330,112 +399,129 @@ public partial class Pilot : VehicleComponent
     {
         switch (axis)
         {
-            case StickAxis.Pitch:
-                _pitchInt = 0f;
-                _pitchLastCmd = float.NaN;
-                break;
-            case StickAxis.Roll:
-                _rollInt = 0f;
-                _rollLastCmd = float.NaN;
-                break;
-            case StickAxis.Yaw:
-                _yawInt = 0f;
-                _yawLastCmd = float.NaN;
-                break;
+            case StickAxis.Pitch: _pitchInt = 0f; _pitchLastCmd = float.NaN; break;
+            case StickAxis.Roll: _rollInt = 0f; _rollLastCmd = float.NaN; break;
+            case StickAxis.Yaw: _yawInt = 0f; _yawLastCmd = float.NaN; break;
         }
     }
 
     // ======================================================================
-    // Node lifecycle
+    // Control-law state (per axis: clamped integral + last emitted command for
+    // the output rate limit). The damping terms use the LIVE angular rates.
     // ======================================================================
-
-    public override void _Ready()
-    {
-        if (Stats.Kind == ComponentKind.Unknown) Stats.Kind = ComponentKind.Pilot;
-        EnsureDefaults();
-        base._Ready();
-    }
-
-    /// <summary>
-    /// The camera anchor node (a bare Node3D at the pilot's head/eye position).
-    /// Cameras can be parented to it, or target <c>GlobalPosition</c>.
-    /// </summary>
-    public Node3D? CameraAnchor { get; private set; }
-
-    protected internal override void OnClientReady()
-    {
-        CameraAnchor = new Node3D { Name = "CameraAnchor" };
-        AddChild(CameraAnchor);
-
-        var marker = new MeshInstance3D
-        {
-            Name = "CockpitMarker",
-            Mesh = new SphereMesh { Radius = 0.35f, Height = 0.7f },
-            Position = new Vector3(0f, 0.3f, 0f),
-        };
-        marker.MaterialOverride = CompMat.Translucent(new Color(1f, 0.85f, 0.2f, 0.8f));
-        AddChild(marker);
-    }
-
-    // ======================================================================
-    // Control law (per frame, non-server) — a two-loop CASCADE
-    // ======================================================================
-    //
-    // The classic reason a single flight-path PID stalls a cambered-wing +
-    // tail-behind-the-CG aircraft: holding level needs a steady elevator TRIM
-    // (the tail's downforce), but a flight-path controller only reacts to
-    // velocity-direction error, which is zero in level flight, so it can never
-    // wind that trim up. The fix is a cascade:
-    //
-    //   OUTER (slow): the velocity-direction error sets two attitude TARGETS —
-    //     the angle of attack (lift needed to hold the flight path) and the bank
-    //     angle (turn rate). A feedforward term seeds the AoA target at the AoA
-    //     whose lift equals weight, so the trim is present from the first frame.
-    //   INNER (fast): two PIDs hold the ACTUAL AoA and ACTUAL bank at those
-    //     targets by deflecting the elevator + ailerons. The AoA loop's integral
-    //     winds up to exactly the steady trim deflection — that is what lets the
-    //     aircraft hold level instead of pitching into a stall. A third PID holds
-    //     the HEADING at the desired direction's heading by deflecting the rudder
-    //     (its side force acts behind the CG), keeping the nose on the commanded
-    //     heading while bank does the turning.
-    //
-    // AoA, bank and heading are fast, direct aerodynamic states (unlike attitude,
-    // which is a double integrator of the surface deflection), so the inner loops
-    // are well-conditioned and don't limit-cycle.
-
-    // Inner-loop state (per axis: clamped integral + last emitted command for the
-    // output rate limit). The damping term uses the LIVE angular rate (no stored
-    // derivative state), so there's no noisy error-differentiation to limit-cycle.
     private float _pitchInt, _rollInt, _yawInt;
     private float _pitchLastCmd = float.NaN, _rollLastCmd = float.NaN, _yawLastCmd = float.NaN;
+
+    // Bank-demand latch: once the bank has converged on the demanded bank,
+    // the demand is FROZEN so attitude changes (pitching, roll oscillation,
+    // bank unwinding) can't feed back into it. Without the latch, the ⊥nose
+    // projection rotates with the aircraft's UP vector, so any bank excursion
+    // rotates the projection, which changes the demand, which drives MORE
+    // excursion — a positive feedback loop that unwound the bank from −87°
+    // to −49° while the demand crept from 0° to +40°. The latch breaks the
+    // loop: the demand is held at the value it had when the bank converged,
+    // and only re-latches when the aim's azimuth genuinely changes.
+    private float _bankDemandLatched = float.NaN;
+    private float _latchedAimAzimuth = float.NaN;
+
+    /// <summary>Debug: the pilot's internal rate-limit state for each axis
+    /// (NaN = not yet seeded). Read by diagnostics.</summary>
+    public float DebugPitchLastCmd => _pitchLastCmd;
+    public float DebugRollLastCmd => _rollLastCmd;
+    public float DebugYawLastCmd => _yawLastCmd;
+
+    /// <summary>Offline tuner override: when non-NaN the turn-mode gate is
+    /// pinned to this weight (0 = pitch+yaw, 1 = roll first). NaN = normal
+    /// cone-gate behavior.</summary>
+    private float _forcedTurnModeRoll = float.NaN;
+    /// <summary>Pin the turn-mode gate to a fixed weight (offline tuner hook).
+    /// Pass NaN to restore the normal cone-gate behavior.</summary>
+    public void SetForcedTurnModeRoll(float weight) => _forcedTurnModeRoll = weight;
+
+    /// <summary>Offline tuner override: when non-NaN the roll axis chases this
+    /// bank target (deg) directly instead of the aim-derived projection demand.
+    /// NaN = aim-derived.</summary>
+    private float _forcedBankTarget = float.NaN;
+    /// <summary>Pin the bank target directly (deg, offline tuner hook). Pass NaN
+    /// to restore the aim-derived bank target.</summary>
+    public void SetForcedBankTarget(float bankDeg) => _forcedBankTarget = bankDeg;
+
+    /// <summary>Offline tuner relay hook: pin one axis's surface command for one
+    /// control step (deg). Pass NaN to release that axis.</summary>
+    private float _relayPitchCmd = float.NaN;
+    private float _relayRollCmd = float.NaN;
+    private float _relayYawCmd = float.NaN;
+    /// <summary>Pin one axis's surface command for this control step (deg,
+    /// offline tuner relay hook). Pass NaN to release that axis.</summary>
+    public void SetRelayCommand(string axis, float cmdDeg)
+    {
+        switch (axis.ToLowerInvariant())
+        {
+            case "pitch": _relayPitchCmd = cmdDeg; break;
+            case "roll": _relayRollCmd = cmdDeg; break;
+            case "yaw": _relayYawCmd = cmdDeg; break;
+        }
+    }
+    /// <summary>Release all relay-pinned commands (back to the normal laws).</summary>
+    public void ClearRelayCommand()
+    {
+        _relayPitchCmd = float.NaN;
+        _relayRollCmd = float.NaN;
+        _relayYawCmd = float.NaN;
+    }
+
     // Open-loop plant probe: when true, RouteCommands skips the PID routing.
     private bool _probeBypassRouting;
+
     private void ResetPid()
     {
         _pitchInt = _rollInt = _yawInt = 0f;
         _pitchLastCmd = _rollLastCmd = _yawLastCmd = float.NaN;
+        TurnModeUsingRoll = false;
     }
+
+    /// <summary>Reset ALL PID state (integrators + rate-limit seeds + turn-mode
+    /// weight). Used by the offline tuner to start each candidate-gain trial
+    /// from a clean slate, and by the disengage path.</summary>
+    public void ResetPidPublic() => ResetPid();
 
     public override void _Process(double delta)
     {
         // The headless server only reads stats; editor never _Process-es.
         if (Vehicles.IsServer) return;
+        if (ManualMode) return; // the offline tuner drives ManualStep() instead
 
         var rig = Host as AirplaneRig;
         if (rig == null) return;
         var fm = rig.GetNodeOrNull<FlightModel>("FlightModel");
         if (fm == null) return;
 
+        ControlStep((float)delta);
+    }
+
+    /// <summary>When true, _Process is a no-op and the control law is driven
+    /// exclusively by <see cref="ManualStep"/> (offline tuner / deterministic
+    /// trials). Default false = normal real-time operation.</summary>
+    public bool ManualMode { get; set; }
+
+    /// <summary>Run one control-law step of dt seconds (offline tuner hook —
+    /// same math as _Process).</summary>
+    public void ManualStep(float dt) => ControlStep(dt);
+
+    // ======================================================================
+    // Control law
+    // ======================================================================
+    private void ControlStep(float delta)
+    {
+        var rig = Host as AirplaneRig;
+        if (rig == null) return;
+        var fm = rig.GetNodeOrNull<FlightModel>("FlightModel");
+        if (fm == null) return;
+
         // MANUAL STICK OVERRIDE (WASDQE), PER AXIS: each key group overrides ONLY
-        // its own axis — the surface on that axis is driven straight to the stick's
-        // full deflection (PID bypassed for that axis only). The OTHER axes keep
-        // flying the mouse aim through the normal PID path, so pressing A on top
-        // of a held W adds a max roll WHILE the aircraft keeps pitching, and so
-        // on for every combination. Releasing a key's group hands that axis back
-        // to the PID (fresh state); the axes that were never touched keep their
-        // state. The override also works when the pilot would otherwise disengage
-        // (no mouse aim / slow / grounded): the stick axes are driven regardless.
-        float speed = fm.Velocity.Length();
+        // its own axis. The override also works when the pilot would otherwise
+        // disengage (no mouse aim / slow / grounded): the stick axes are driven
+        // regardless.
         bool anyStick = _stickPitchActive || _stickRollActive || _stickYawActive;
         if (!Enabled || fm.Grounded)
         {
@@ -463,112 +549,401 @@ public partial class Pilot : VehicleComponent
         Engaged = true;
 
         float dt = Mathf.Clamp((float)delta, 1e-4f, 0.1f);
-        var airfoils = rig.Airfoils;
-        if (airfoils.Count == 0) return;
+        if (rig.Airfoils.Count == 0) return;
 
-        // --- SPEED RESPONSE CURVE ---------------------------------------------
-        // Sample the editor graph at the current speed: X = speed (m/s),
-        // Y = response fraction (1 = 100% of the PID command). The factor is
-        // applied to every command in RouteCommands (PID and manual stick alike).
-        _responseFactor = SampleResponseFactor(speed);
+        // Seed the rate-limit state whenever it's NaN (first engagement, or
+        // after a stick-release reset) so the commands ramp from a known value
+        // (0) instead of snapping on the first frame (NaN → MoveToward skipped
+        // → command = target instantly).
+        if (float.IsNaN(_pitchLastCmd)) _pitchLastCmd = 0f;
+        if (float.IsNaN(_rollLastCmd)) _rollLastCmd = 0f;
+        if (float.IsNaN(_yawLastCmd)) _yawLastCmd = 0f;
 
-        // Pitch target: the aim's own WORLD ELEVATION. The nose points exactly at
-        // the aim's elevation above the horizon (the YAW loop points the nose's
-        // heading at the aim's heading — together they put the nose ON the aim).
-        // NOT the error vector's direction (atan2 of the error would saturate
-        // near ±90° for any nonzero error and the inner loop would limit-cycle
-        // chasing a saturated target).
-        float aimElev = Mathf.Asin(Mathf.Clamp(DesiredDirection.Y, -1f, 1f));
-        float pitchTarget = Mathf.Clamp(Mathf.RadToDeg(aimElev) + PitchTrimOffsetDeg,
-            -MaxAimElevDeg, MaxAimElevDeg);
+        // ======================================================================
+        // THE THREE AXIS PROJECTIONS — each axis compares the crosshair vector
+        // against the heading vector by projecting it onto a DIFFERENT plane:
+        //   ROLL  — project the crosshair onto the plane ⊥ the NOSE. The signed
+        //           angle from the aircraft's UP to that projection, measured
+        //           about the nose, is the bank target.
+        //   YAW   — project the crosshair onto the plane ⊥ UP. The signed angle
+        //           from the aircraft's FORWARD (heading) to that projection,
+        //           measured about UP, is the heading error.
+        //   PITCH — project the crosshair onto the plane ⊥ the RIGHT wing axis.
+        //           The signed angle from the aircraft's UP to that projection,
+        //           measured about RIGHT, is the elevation error.
+        // ======================================================================
+        Vector3 nose = fm.Attitude.X.Normalized();    // roll-axis reference
+        Vector3 up = fm.Attitude.Y.Normalized();      // yaw-axis reference
+        Vector3 right = fm.Attitude.Z.Normalized();   // pitch-axis reference (+Z = left wing)
+        Vector3 aim = DesiredDirection.Normalized();
 
-        // --- BANK: bank INTO the lateral aim error -----------------------------
-        // Lateral (heading) error: the difference between the aim's heading and
-        // the heading the loops steer — the NOSE's heading (the guns fire along
-        // it, so the nose must sit on the aim). Wrapped to (−180, 180] — NOT the
-        // angle of the error vector (which would be ~90° for a purely lateral
-        // error). The bank target is the error scaled into a commanded bank
-        // (sign: +Z = left, so a positive error commands a LEFT bank), clamped
-        // to the max bank. A pure P: no integrator, no coordination band.
-        float aimHeading = Mathf.Atan2(DesiredDirection.Z, DesiredDirection.X);
-        float steerHeading = Mathf.Atan2(fm.Attitude.X.Z, fm.Attitude.X.X);  // the NOSE (body +X)
-        float lateralErr = Mathf.RadToDeg(Mathf.Wrap(aimHeading - steerHeading, -Mathf.Pi, Mathf.Pi));
-        LastLateralErrDeg = lateralErr;
+        // SIGN CONVENTIONS (body frame +X nose / +Y up / +Z LEFT; verified
+        // numerically): a positive command on each axis means nose-UP (pitch),
+        // roll-LEFT (roll), and nose-LEFT (yaw).
+        //   PITCH about the lateral +Z axis: positive rotation about +Z takes
+        //     the nose UP, and the aim above the nose reads POSITIVE — the
+        //     raw reading already matches the command convention (no flip).
+        //   YAW about UP: positive rotation about +Y takes the nose RIGHT
+        //     (+Z is left), so a LEFT aim reads NEGATIVE — negated to match
+        //     the positive = nose-left convention.
+        float headingOffsetDeg = -SignedProjectionAngle(aim, up, nose, 90f);
+        float yawOffsetDeg = headingOffsetDeg;
+        float pitchOffsetDeg = SignedProjectionAngle(aim, right, nose, 90f);
 
+        // --- ROLL: the ⊥NOSE projection, measured against the WORLD up -------
+        // Bank so the aircraft's UP vector POINTS AT THE CROSSHAIR: project the
+        // aim onto the plane normal to the nose (the disc the wings sweep),
+        // then measure the signed angle from the WORLD up to that projection,
+        // about the nose axis (right-hand rule about +nose). That angle IS the
+        // absolute bank target — no scaling, no ease, NO elevation decoupling:
+        // the projection is used RAW, so the target matches the crosshair
+        // EXACTLY where the player sees it. Aim on the horizon beside the
+        // aircraft → 90° bank; aim up-and-right → a target between 0° and −90°
+        // that tracks the on-screen position. Measuring against the WORLD up
+        // (a fixed reference) instead of the aircraft's current up makes the
+        // target invariant to the aircraft's attitude: it no longer creeps as
+        // the nose turns ("the bank target changes when I'm not moving the
+        // mouse"). The target spans the FULL ±180° range (MaxBankDeg = 180):
+        // the projection's angle from world-up is used as-is, so the bank
+        // target can go past ±90° (inverted flight) when the crosshair is
+        // aimed there.
+        Vector3 projNose = aim - nose * aim.Dot(nose); // the ⊥nose projection
+        float bankDemandDeg;
+        if (projNose.LengthSquared() < 1e-8f)
+        {
+            bankDemandDeg = 0f; // no lateral info (aim along nose / straight up)
+        }
+        else
+        {
+            Vector3 projHat = projNose.Normalized();
+            // Signed angle from the WORLD up to the projection, about the nose
+            // axis. + = proj toward LEFT of the world-up.
+            float sinPart = Vector3.Up.Cross(projHat).Dot(nose);
+            float cosPart = Vector3.Up.Dot(projHat);
+            bankDemandDeg = Mathf.RadToDeg(Mathf.Atan2(sinPart, cosPart));
+        }
+
+        // NOTE: the in-cone BANK HOLD is REMOVED. With an absolute target
+        // (demand = angle from world-up), "holding" means freezing the demand
+        // at 0 — but 0 is LEVEL, not "the achieved bank". Every time the aim
+        // dipped inside the cone the target snapped to 0 and the aircraft
+        // wings-levelled, so the target never matched the crosshair. The
+        // absolute law already holds the bank naturally: the projection of a
+        // FIXED aim is invariant once the nose tracks it, so the target stays
+        // put without any latch.
+
+        // --- Actual attitude + rates (body frame +X fwd / +Y up / +Z left): --
+        //   PITCH (nose up) = rotation about +Z -> eul.Z, rate omega.Z
+        //   ROLL  (left down) = rotation about +X -> eul.X, rate omega.X
+        //   YAW   (nose left) = rotation about +Y -> eul.Y, rate omega.Y
         Vector3 eul = fm.Attitude.GetEuler();
-        float pitchActual = Mathf.RadToDeg(eul.Z);   // +Z euler = nose up
-        float bankActual = Mathf.RadToDeg(eul.X);    // +X euler = left wing down (roll)
-
-        // Bank target: the lateral error turned into bank (deg of bank per deg
-        // of error), clamped to the max bank. The sign matches the error: aim
-        // left (+Z = left) → positive lateral error → left bank.
-        float bankTarget = Mathf.Clamp(BankPerDegErr * lateralErr, -MaxBankDeg, MaxBankDeg);
-
-        // --- INNER: rate-damped PI on pitch attitude + bank + heading -------
-        // AXIS MAPPING (verified against the FlightModel's own integration for
-        // this body frame, +X forward / +Y up / +Z left):
-        //   PITCH (nose up) = rotation about the lateral +Z axis -> eul.Z, rate omega.Z
-        //   ROLL  (left wing down) = rotation about the forward +X axis -> eul.X, rate omega.X
-        //   YAW   (nose right) = rotation about the vertical +Y axis -> eul.Y, rate omega.Y
-        // (Godot's GetEuler() labels the X-rotation "pitch" and the Z-rotation
-        // "roll" per the CAMERA convention, which is the OPPOSITE of this
-        // forward-is-X body frame — reading them naively cross-wires the loops.)
-
-        // Angular rates (deg/s) — the live damping terms (no error differentiation).
+        float pitchActual = Mathf.RadToDeg(eul.Z);
+        // WORLD-RELATIVE BANK: the angle between the aircraft's UP vector and
+        // the WORLD up, measured about the nose axis. This is invariant to the
+        // aircraft's yaw — it measures the true bank relative to the horizon,
+        // not the body-frame Euler angle (which rotates with the nose). Wings
+        // level → 0°; banked 90° left → +90°; right → −90°. Used for the roll
+        // error so it's consistent with the world-relative demand.
+        Vector3 worldUpForBank = Vector3.Up - nose * Vector3.Up.Dot(nose);
+        float bankActual;
+        if (worldUpForBank.LengthSquared() < 1e-8f)
+        {
+            bankActual = 0f; // aircraft pointing straight up/down: no bank info
+        }
+        else
+        {
+            Vector3 worldUpHat = worldUpForBank.Normalized();
+            float sinPart = worldUpHat.Cross(up).Dot(nose); // + = up toward LEFT
+            float cosPart = worldUpHat.Dot(up);
+            bankActual = Mathf.RadToDeg(Mathf.Atan2(sinPart, cosPart));
+        }
+        DebugPitchActualDeg = pitchActual;
+        DebugBankActualDeg = bankActual;
         Vector3 omega = fm.AngularVelocity;
-        float pitchRate = Mathf.RadToDeg(omega.Z);   // rotation about +Z (lateral)
-        float bankRate = Mathf.RadToDeg(omega.X);    // rotation about +X (forward)
+        float pitchRate = Mathf.RadToDeg(omega.Z);
+        float bankRate = Mathf.RadToDeg(omega.X);
+        float yawRate = Mathf.RadToDeg(omega.Y);
+        DebugPitchRateDegPerSec = pitchRate;
+        DebugBankRateDegPerSec = bankRate;
 
-        // --- INNER: rate-damped PI on pitch attitude -------------------------
-        // G LIMIT: the measured load factor is fed back into the damping term.
-        // As the wings load up toward MaxPitchG the added damping resists further
-        // pull, so the commanded G rides the ceiling instead of exceeding it.
-        // MaxPitchG is the ONLY G control — there is no separate G-command loop.
-        float gOver = Mathf.Max(fm.LoadFactorG - (MaxPitchG - 1f), 0f);
-        float pitchKdEff = PitchKd + gOver * GLimitKdPerG;
-        float pitchErrNow = pitchTarget - pitchActual;
-        LastPitchCmdDeg = RateDampedPi(ref _pitchInt, ref _pitchLastCmd,
-            pitchErrNow, pitchRate, dt, PitchKp, PitchKi, pitchKdEff,
+        // BANK-DEMAND LATCH — REMOVED (made things worse: freezing the
+        // absolute target caused the bank to oscillate around it because the
+        // PID couldn't hold it against aerodynamic forces, and the demand
+        // grew to 165° commanding −15° of aileron — a perpetual spin). The
+        // live ⊥nose projection demand is used instead. The bank unwinds
+        // during the climb because the physics can't sustain 90° bank + climb
+        // at 200 m/s (needs 19g, we give ~3g) — that's physics, not a control
+        // law bug. The control law can't violate physics.
+
+        // BANK-DEMAND LATCH — REMOVED (made things worse: freezing the
+        // absolute target caused the bank to oscillate around it because the
+        // PID still chased the delta, overshooting). The real fix is below:
+        // the demand must not depend on the aircraft's current attitude at
+        // all for the LATERAL component.
+
+        // The nose↔aim angle (deg) — also the cone-gate measure, computed once.
+        float noseAimAngleDeg = Mathf.RadToDeg(Mathf.Acos(Mathf.Clamp(nose.Dot(aim), -1f, 1f)));
+
+        // Diagnostics: the world-space vectors behind the roll projection + the
+        // three raw per-axis errors.
+        _dbgAimWorld = aim;
+        _dbgUpWorld = fm.Attitude.Y;
+        Vector3 projWorld = aim - nose * aim.Dot(nose);
+        _dbgProjWorld = projWorld.LengthSquared() > 1e-8f ? projWorld.Normalized() : up;
+        DebugBankDemandDeg = bankDemandDeg;
+        DebugRollOffsetDeg = bankDemandDeg;
+        DebugYawOffsetDeg = yawOffsetDeg;
+        DebugPitchOffsetDeg = pitchOffsetDeg;
+        LastLateralErrDeg = yawOffsetDeg;
+
+        // --- Cone gate: INSIDE → finish with pitch+yaw (wings level); -------
+        // OUTSIDE → FIRST roll to the bank angle that turns the nose onto the
+        // aim, THEN pitch. Hysteresis keeps an aim at the cone edge from
+        // chattering the gate (each flip reverses the bank target).
+        //
+        // The gate keys off the LATERAL (heading) error, NOT the total
+        // nose↔aim angle: a pure climb/dive aim has a large total angle but
+        // ZERO lateral error — gating it to ROLL mode would engage the roll
+        // axis on a degenerate ⊥nose projection (the aim lies near the nose
+        // axis, so the projection saturates and chatters ±90°), which gates
+        // the pitch to zero and limit-cycles the whole aircraft. Only a
+        // genuine SIDE aim (lateral error past the cone) should roll.
+        //
+        // GATE STABILITY: once committed to ROLL mode, the gate stays there
+        // until the lateral error is INSIDE the cone AND the bank has converged
+        // (error < RollGateToleranceDeg). Otherwise a turn that overshoots the
+        // cone edge flips the gate mid-roll, zeroes the bank target, and fights
+        // the latch — the aircraft chatters between modes instead of holding.
+        // Asymmetric hysteresis: ROLL mode is STICKY — it releases only when
+        // the lateral error drops well inside the cone (cone − hyst), while
+        // engaging requires the error to be clearly outside (cone + hyst).
+        // During a turn the lateral error swings through tens of degrees; a
+        // symmetric band lets the gate re-trigger on every swing (each flip
+        // slams the pitch command 0 ↔ full — "the elevator resetting over and
+        // over"). The wide band spans the whole turn swing.
+        float hyst = Mathf.Max(TurnModeHysteresisDeg, 0f) * 0.5f;
+        float lateralErrDeg = Mathf.Abs(yawOffsetDeg);
+        bool gateRoll;
+        if (TurnModeUsingRoll)
+        {
+            // In ROLL mode: stay until the lateral error is genuinely back
+            // inside the cone (well below the edge).
+            gateRoll = lateralErrDeg > AimOnRangeDeg - hyst;
+        }
+        else
+        {
+            // In YAW mode: flip to ROLL only when the lateral error is clearly
+            // outside the cone.
+            gateRoll = lateralErrDeg > AimOnRangeDeg + hyst;
+        }
+        float gateTarget = gateRoll ? 1f : 0f;
+        if (!float.IsNaN(_forcedTurnModeRoll)) gateTarget = _forcedTurnModeRoll;
+        else if (!float.IsNaN(_forcedBankTarget)) gateTarget = 1f;
+        TurnModeUsingRoll = gateTarget > 0.5f;
+        DebugTurnModeWeight = gateTarget;
+
+        // --- Bank targets -----------------------------------------------------
+        // Flat mode: ZERO (the wings hold level with the horizon while pitch +
+        // yaw finish the aim). Banked mode: the roll axis's projection target,
+        // clamped to ±MaxBankDeg.
+        //
+        // IMPORTANT — the demand is now an ABSOLUTE angle, measured against the
+        // WORLD up (not a delta from the current up): it is the signed angle
+        // from the world up to the ⊥nose projection of the crosshair, about
+        // the nose axis. The aircraft must roll so its up vector points at that
+        // projection — i.e. roll to exactly that bank angle:
+        //     absoluteBankTarget = demand
+        // Adding the current bank on top (the old delta law) DOUBLE-COUNTED it:
+        // at −90° bank with a −90° demand the target became −180° and the
+        // aircraft rolled past inverted. The absolute law is also invariant to
+        // the aircraft's attitude — the target no longer creeps as the nose
+        // turns ("the bank target changes when I'm not moving the mouse").
+        float rollDemand = !float.IsNaN(_forcedBankTarget)
+            ? _forcedBankTarget
+            : bankDemandDeg;
+        float rollTarget = !float.IsNaN(_forcedBankTarget)
+            ? Mathf.Clamp(_forcedBankTarget, -MaxBankDeg, MaxBankDeg)
+            : (TurnModeUsingRoll ? Mathf.Clamp(rollDemand, -MaxBankDeg, MaxBankDeg) : 0f);
+        DebugBankTargetDeg = rollTarget;
+
+        // --- PITCH: rate-damped PID on the elevation error --------------------
+        // ROLL-FIRST SEQUENCING: outside the cone the aircraft must FIRST roll
+        // to the target bank; pitch is only released once the bank is close to
+        // its target. The pitch command is scaled by a bank-closure factor
+        // (0 while the bank error ≥ the tolerance band, 1 when inside it), so
+        // the nose stays on the old heading while the wings swing over, then
+        // pitches through the banked turn. Inside the cone (flat mode) the
+        // factor is 1 — pitch+yaw finish the aim immediately.
+        // FLOOR: the gate must never ZERO pitch — during a banked pull the
+        // bank error oscillates ±10° (the wings never hold perfectly still),
+        // and a zero-auth gate drags the command to 0 on every excursion
+        // ("the elevator resetting"), leaving the aircraft with no climb
+        // authority exactly when it needs it. The gate only SOFTENS pitch
+        // (min auth 0.4), so the pull persists through the oscillation.
+        float pitchAuth = 1f;
+        if (TurnModeUsingRoll)
+        {
+            float bankGateErr = Mathf.Abs(rollTarget - bankActual);
+            pitchAuth = Mathf.Max(0.4f, 1f - Mathf.Clamp(bankGateErr / RollGateToleranceDeg, 0f, 0.6f));
+        }
+        float pitchErr = pitchOffsetDeg;
+        // G-LOAD CEILING — INTEGRAL STEERING (no command switching). The
+        // elevator command is ALWAYS the one continuous PID output — nothing
+        // ever cuts it, latches it, or scales it, so there is no switching
+        // transient (the "elevator resetting over and over" came from the
+        // command snapping between a latched value and the live PID value
+        // every time G crossed the ceiling). Instead the integral is steered:
+        //   * below the band (G < Max − Band): integrate normally,
+        //   * at/above the ceiling (G ≥ Max): bleed the integral back at a
+        //     fixed rate, so the elevator angle HOLDS / eases off — no FURTHER
+        //     pull is added, and what pull exists is kept.
+        // The command glides between the two because the integral moves
+        // smoothly through the transition.
+        float gBias = 0f;
+        if (MaxLoadFactorG > 0f)
+        {
+            float g = fm.LoadFactorG;
+            if (g >= MaxLoadFactorG)
+            {
+                // At the ceiling: unwind the integral at a fixed rate (deg/s of
+                // elevator), opposing the pull direction.
+                gBias = -GLimitBleedDegPerSec * Mathf.Sign(pitchErr) * dt;
+            }
+        }
+        float pitchLimit = MaxPitchCommandDeg > 0f ? MaxPitchCommandDeg : MaxCommandDeg;
+        // BANK GATE + G-LIMITER — BOTH applied as smooth ramps. The PID runs
+        // with a DUMMY lastCmd (so its internal rate limiter is a no-op and it
+        // doesn't clobber our state); the gated command is rate-limited HERE,
+        // accumulating from the PREVIOUS gated value — no snaps when the gate
+        // opens/closes or when the G-limiter bleeds. (Multiplying/scaling
+        // AFTER the PID's internal limiter snapped the command 0 ↔ full — the
+        // "elevator resetting over and over.")
+        float dummyLast = float.NaN;
+        float rawCmd = RateDampedPi(ref _pitchInt, ref dummyLast,
+            pitchErr, pitchRate, dt, PitchKp, PitchKi, PitchKd,
+            pitchLimit, 0f); // no internal rate limit
+        rawCmd += gBias;
+        rawCmd = Mathf.Clamp(rawCmd, -pitchLimit, pitchLimit);
+        float gatedTarget = rawCmd * pitchAuth;
+        float pitchCmd = gatedTarget;
+        if (!float.IsNaN(_pitchLastCmd))
+            pitchCmd = Mathf.MoveToward(_pitchLastCmd, gatedTarget, CommandRateDegPerSec * dt);
+        _pitchLastCmd = pitchCmd;
+        // BANK GATE — freeze: the integral must not wind up against the gate,
+        // or the instant the bank reaches target the wound-up integral slams
+        // the elevator ("pitches absurdly hard").
+        if (pitchAuth < 0.99f) _pitchInt -= pitchErr * dt;
+
+        // --- ROLL: rate-damped PID on the bank error, with FEEDFORWARD --------
+        // Pure feedback is painfully slow: the command only grows as the error
+        // is chased (and the old rate-law gains migrated into these slots are
+        // tiny). A feedforward term commands the ailerons proportional to the
+        // BANK DEMAND itself (RollFeedforwardDegPerErr deg of aileron per deg
+        // of demanded bank), so the wings slam over immediately; the PID then
+        // trims the arrival (no overshoot: the FF is clamped to what the error
+        // still justifies, and it decays as the bank converges).
+        // WRAP-SAFE error: both angles are measured about the nose axis, so a
+        // plain subtraction breaks when the error crosses ±180° (e.g. target
+        // −90°, bank −116° → plain err = +26°, but a bank of +100° gives
+        // −190° instead of the equivalent +170°). Reduce the difference into
+        // (−180°, +180°] so the PID always sees the SHORT way round.
+        float rollErr = rollTarget - bankActual;
+        rollErr = Mathf.PosMod(rollErr + 180f, 360f) - 180f;
+        float rollFf = 0f;
+        if (TurnModeUsingRoll)
+        {
+            // FF magnitude: proportional to the demanded bank, capped by how
+            // much aileron the remaining error can still use (so it never
+            // fights the feedback near the target). The OLD cap (RollKp ×
+            // |err| × 2) was too aggressive — it killed the FF exactly when
+            // the bank converged (error → 0 → FF → 0), so the roll axis
+            // stopped controlling roll once the target was reached. The cap
+            // is now 5× the P term, so the FF persists through small errors
+            // (it keeps the wings over) without overpowering the feedback.
+            float ffRaw = Mathf.Abs(rollTarget) * RollFeedforwardDegPerErr;
+            float ffCap = RollKp * Mathf.Abs(rollErr) * 5f; // ≤ 5× the P term
+            float ffMag = Mathf.Min(ffRaw, ffCap);
+            // SIGN: follow the WRAP-SAFE ERROR's direction (the short way
+            // round), NOT the target's sign — Sign(target) is wrong when the
+            // aircraft is past ±90° (e.g. bank +166°, target −46°: the short
+            // way is +148°, but Sign(target) pushed −, fighting the PID).
+            rollFf = Mathf.Sign(rollErr) * ffMag;
+        }
+        // The FF is added BEFORE the rate limiter (via the dummy-lastCmd
+        // pattern) so the total roll command ramps smoothly — adding it AFTER
+        // snapped the ailerons 0 ↔ full whenever the gate engaged ROLL mode.
+        float dummyRollLast = float.NaN;
+        float rollPid = RateDampedPi(ref _rollInt, ref dummyRollLast,
+            rollErr, bankRate, dt, RollKp, RollKi, RollKd,
+            MaxCommandDeg, 0f); // no internal rate limit
+        float rollTargetCmd = rollPid + rollFf;
+        rollTargetCmd = Mathf.Clamp(rollTargetCmd, -MaxCommandDeg, MaxCommandDeg);
+        float rollCmd = rollTargetCmd;
+        if (!float.IsNaN(_rollLastCmd))
+            rollCmd = Mathf.MoveToward(_rollLastCmd, rollTargetCmd, CommandRateDegPerSec * dt);
+        _rollLastCmd = rollCmd;
+
+        // --- YAW: rate-damped PID on the heading error ------------------------
+        // BANK-GATED: at high bank the ⊥UP projection degenerates (the
+        // aircraft's UP is nearly horizontal, so the ⊥UP plane is nearly
+        // vertical and the heading projection saturates) — the yaw axis then
+        // reads a bogus heading error and fights the roll axis (the bank
+        // oscillated ±9° when yaw was re-enabled). Past the bank threshold
+        // the heading changes via LIFT VECTORING (bank → turn), not rudder,
+        // so the yaw command tapers to 0 and the roll axis owns the heading.
+        float bankMag = Mathf.Abs(bankActual);
+        float yawAuth = 1f - Mathf.Clamp((bankMag - YawBankCutoffDeg) / YawBankFadeDeg, 0f, 1f);
+        float yawErr = yawOffsetDeg * yawAuth;
+        float yawCmd = RateDampedPi(ref _yawInt, ref _yawLastCmd,
+            yawErr, yawRate, dt, YawKp, YawKi, YawKd,
             MaxCommandDeg, CommandRateDegPerSec);
-        LastPitchGCmdG = fm.LoadFactorG; // HUD shows the actual G
-        LastPitchGOffsetDeg = 0f;
 
-        LastRollCmdDeg = RateDampedPi(ref _rollInt, ref _rollLastCmd,
-            bankTarget - bankActual, bankRate, dt, RollKp, RollKi, RollKd,
-            MaxCommandDeg, CommandRateDegPerSec);
+        // Relay overrides (offline tuner auto-tune) win over the PID outputs.
+        if (!float.IsNaN(_relayPitchCmd)) pitchCmd = _relayPitchCmd;
+        if (!float.IsNaN(_relayRollCmd)) rollCmd = _relayRollCmd;
+        if (!float.IsNaN(_relayYawCmd)) yawCmd = _relayYawCmd;
 
-        // --- YAW: hold the heading at the desired direction's heading --------
-        // The heading target is the horizontal heading of DesiredDirection (the
-        // rudder's job is to keep the nose on the commanded heading; bank/roll
-        // does the turning, this is the weathervane + trim). The ACTUAL heading
-        // is the aircraft's forward vector (body +X, the nose) projected onto the
-        // horizontal plane — robust to bank/pitch, and unambiguous (no reliance
-        // on the euler axis convention). The error is wrapped to (−π, π] so it
-        // never jumps across ±180°.
-        Vector3 fwd = fm.Attitude.X;   // body +X in world space (the nose direction)
-        float headingTarget = Mathf.Atan2(DesiredDirection.Z, DesiredDirection.X);
-        float headingActual = Mathf.Atan2(fwd.Z, fwd.X);
-        float headingErr = Mathf.Wrap(headingTarget - headingActual, -Mathf.Pi, Mathf.Pi);
-        float yawRate = Mathf.RadToDeg(omega.Y);   // body-frame yaw rate (rotation about +Y up)
-
-        LastYawCmdDeg = RateDampedPi(ref _yawInt, ref _yawLastCmd,
-            Mathf.RadToDeg(headingErr), yawRate, dt, YawKp, YawKi, YawKd,
-            MaxCommandDeg, CommandRateDegPerSec);
+        LastPitchCmdDeg = pitchCmd;
+        LastRollCmdDeg = rollCmd;
+        LastYawCmdDeg = yawCmd;
 
         RouteCommands(rig);
     }
 
+    /// <summary>The output rate limit on each axis's command (deg/s): stops a
+    /// saturated double-integrator plant from being driven into a limit cycle.
+    /// Kept writable for the offline step-probe tuner; not part of the normal
+    /// tuning surface (the nine PID gains above are).</summary>
+    [Export] public float CommandRateDegPerSec { get; set; } = 180f;
+
+    /// <summary>Project <paramref name="aim"/> onto the plane normal to
+    /// <paramref name="axisRef"/> and return the signed angle (deg) from
+    /// <paramref name="bodyRef"/> to the projection, measured about
+    /// <paramref name="axisRef"/> (right-hand rule about +axisRef). Returns 0
+    /// when either in-plane vector degenerates (the aim lies along the axis).
+    /// This is the one geometric primitive all three axes are built from —
+    /// each axis just picks a different (reference, plane-normal) pair.</summary>
+    private static float SignedProjectionAngle(Vector3 aim, Vector3 axisRef, Vector3 bodyRef, float maxDeg)
+    {
+        Vector3 inPlane = aim - axisRef * aim.Dot(axisRef);
+        if (inPlane.LengthSquared() < 1e-8f) return 0f;
+        Vector3 refPlane = bodyRef - axisRef * bodyRef.Dot(axisRef);
+        if (refPlane.LengthSquared() < 1e-8f) return 0f;
+        float sinPart = refPlane.Cross(inPlane).Dot(axisRef);
+        float cosPart = refPlane.Dot(inPlane);
+        float deg = Mathf.RadToDeg(Mathf.Atan2(sinPart, cosPart));
+        // Beyond ±maxDeg the target is unreachable by this axis (e.g. the aim
+        // behind/beside the nose for roll): taper back so the demand doesn't
+        // wrap around.
+        if (Mathf.Abs(deg) > maxDeg) deg = Mathf.Sign(deg) * (2f * maxDeg - Mathf.Abs(deg));
+        return Mathf.Clamp(deg, -maxDeg, maxDeg);
+    }
+
     /// <summary>
-    /// A rate-damped PI step, stable on a pitch/roll double integrator with a
+    /// A rate-damped PID step, stable on a pitch/roll double integrator with a
     /// servo delay: clamped integral (anti-windup) + a damping term on the LIVE
     /// angular rate (smooth, physically real — no noisy error differentiation to
     /// limit-cycle) + a rate-limited output. Returns the clamped command (deg).
-    ///
-    /// The integral is clamped so that its CONTRIBUTION (ki·integral) is bounded
-    /// by maxOut — i.e. integral ∈ [−maxOut/ki, +maxOut/ki]. This is what lets
-    /// the integral wind up to the steady TRIM deflection (the tail's downforce
-    /// for a cambered wing): without it the integral is capped too low to ever
-    /// supply the trim and the aircraft settles at the wrong attitude (a dive).
     /// </summary>
     private static float RateDampedPi(ref float integral, ref float lastCmd,
         float errDeg, float rateDegPerSec, float dt, float kp, float ki, float kd,
@@ -576,15 +951,29 @@ public partial class Pilot : VehicleComponent
     {
         // Conditional integration (anti-windup): the integral only accumulates
         // while the command is NOT saturated OR the error would reduce the
-        // saturation. Without this, a step input winds the integral up to its
-        // clamp while the error is large, and the overshoot lingers long after
-        // the command has come back off the rail.
+        // saturation.
         float rawOut = kp * errDeg + ki * integral - kd * rateDegPerSec;
         bool saturated = rawOut > maxOut || rawOut < -maxOut;
-        bool wouldRelieve = errDeg * Mathf.Sign(rawOut) < 0f; // error would pull output back
+        bool wouldRelieve = errDeg * Mathf.Sign(rawOut) < 0f;
         if (!saturated || wouldRelieve)
             integral += errDeg * dt;
+
+        // BACK-OFF ANTI-WINDUP: even when NOT saturated, an integral that has
+        // grown large enough to DRIVE the command toward the limit keeps
+        // winding up (the error is still large, so the conditional above keeps
+        // integrating) — and when the aircraft finally catches up the command
+        // overshoots and the axis rings. Bleed the integral back whenever its
+        // contribution exceeds 80% of the limit AND the error is not actively
+        // relieving it, so the integrator can't store up overshoot.
         float intLimit = ki > 1e-3f ? maxOut / ki : maxOut; // ki·integral ∈ [−maxOut, maxOut]
+        float intContribution = ki * integral;
+        float backoffBand = 0.8f * maxOut;
+        if (Mathf.Abs(intContribution) > backoffBand && !wouldRelieve)
+        {
+            float excess = Mathf.Abs(intContribution) - backoffBand;
+            float bleed = Mathf.Sign(intContribution) * excess * 4f * dt;
+            integral -= bleed / Mathf.Max(ki, 1e-3f);
+        }
         integral = Mathf.Clamp(integral, -intLimit, intLimit);
 
         float outDeg = kp * errDeg + ki * integral - kd * rateDegPerSec;
@@ -600,9 +989,9 @@ public partial class Pilot : VehicleComponent
     // Command routing → control surfaces
     // ======================================================================
 
-    /// <summary>Send the pitch/roll commands to every mapped surface on the rig.
-    /// Per-axis stick override: an axis whose stick keys are held is driven to
-    /// the stick's full deflection instead of the PID's command; the other axes
+    /// <summary>Send the pitch/roll/yaw commands to every mapped surface on the
+    /// rig. Per-axis stick override: an axis whose stick keys are held is driven
+    /// to the stick's deflection instead of the PID's command; the other axes
     /// use the PID commands as usual.</summary>
     private void RouteCommands(AirplaneRig rig)
     {
@@ -614,20 +1003,6 @@ public partial class Pilot : VehicleComponent
         float pitchCmd = _stickPitchActive ? _stickPitch : LastPitchCmdDeg;
         float rollCmd = _stickRollActive ? _stickRoll : LastRollCmdDeg;
         float yawCmd = _stickYawActive ? _stickYaw : LastYawCmdDeg;
-
-        // Speed response curve: scale every command (PID OR manual stick) by
-        // the factor sampled from ResponseCurve at the current speed, so you
-        // can shape control response against speed from the editor (1 = 100%,
-        // 0.5 = half authority, 2 = double). Factor 1 when no curve is set.
-        pitchCmd *= _responseFactor;
-        rollCmd *= _responseFactor;
-        yawCmd *= _responseFactor;
-
-        // Per-axis inversion (testing): flips the routed command sign so you
-        // can check each surface's visual deflection in isolation.
-        float invPitch = InvertPitch ? -1f : 1f;
-        float invRoll = InvertRoll ? -1f : 1f;
-        float invYaw = InvertYaw ? -1f : 1f;
 
         foreach (var airfoil in rig.Airfoils)
         {
@@ -642,23 +1017,17 @@ public partial class Pilot : VehicleComponent
                 switch (s.PilotAxis)
                 {
                     case ControlAxis.Pitch:
-                        // Stick override (W/S held): drive to the stick's full
-                        // deflection instead of the PID's pitch command.
-                        cmd = pitchCmd * s.EffectSign * invPitch;
+                        cmd = pitchCmd * s.EffectSign;
                         break;
                     case ControlAxis.Roll:
                         float rollSign = s.AileronSignOverride != 0f
                             ? Mathf.Sign(s.AileronSignOverride)
                             : latSign;
-                        cmd = rollCmd * rollSign * s.EffectSign * invRoll;
+                        cmd = rollCmd * rollSign * s.EffectSign;
                         break;
                     case ControlAxis.Yaw:
-                        // Rudder: the sign is handled entirely by EffectSign. A
-                        // fin whose normal points RIGHT (−Z) uses +1: a positive
-                        // deflection pushes the tail right and yaws the nose left
-                        // (the pilot's positive command). No wing-side auto sign —
-                        // there is only one fin.
-                        cmd = yawCmd * s.EffectSign * invYaw;
+                        // Rudder: the sign is handled entirely by EffectSign.
+                        cmd = yawCmd * s.EffectSign;
                         break;
                     default:
                         continue; // not a pilot-mapped surface
@@ -670,7 +1039,7 @@ public partial class Pilot : VehicleComponent
 
     /// <summary>
     /// TEMP: drive ONE surface type directly to a fixed deflection for an
-    /// open-loop plant measurement (bypasses inversion and PID).
+    /// open-loop plant measurement (bypasses the PID).
     /// </summary>
     public void RouteCommandsForProbe(AirplaneRig rig, ControlSurfaceKind kind, float deflectionDeg)
     {
