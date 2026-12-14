@@ -95,7 +95,7 @@ public partial class Pilot : VehicleComponent
     /// <summary>Yaw proportional gain (deg of rudder per deg of heading error).</summary>
     [Export] public float YawKp { get; set; } = 0.6f;
     /// <summary>Yaw integral gain — trims out the fin's steady weathercock offset.</summary>
-    [Export] public float YawKi { get; set; } = 0.15f;
+    [Export] public float YawKi { get; set; } = 0.5f;
     /// <summary>Yaw derivative gain — damps the live yaw rate.</summary>
     [Export] public float YawKd { get; set; } = 0.3f;
 
@@ -109,6 +109,17 @@ public partial class Pilot : VehicleComponent
     /// end from multiplying the gains into instability.</summary>
     [Export] public float YawGainScheduleMin { get; set; } = 0.5f;
     [Export] public float YawGainScheduleMax { get; set; } = 2.0f;
+
+    /// <summary>How much of the schedule factor the INTEGRAL ignores (0–1).
+    /// The P and D terms MUST scale with (vRef/v)² or the loop over-gains at
+    /// speed and limit-cycles. But the integral is the only term that removes
+    /// the STEADY-STATE heading error (the fin's weathercock moment), and
+    /// scaling it down starves the trim: at 300 m/s the scaled Ki left a
+    /// stubborn few degrees of offset ("doesn't yaw hard enough to reach the
+    /// target"). This lets the integral keep more authority while P/D stay
+    /// scheduled. 0 = integral scales like P/D (the oscillation returns);
+    /// 1 = integral fully unscheduled (maximum trim authority).</summary>
+    [Export] public float YawIntegralScheduleKeep { get; set; } = 1f;
 
     // ======================================================================
     // Cone gate — which axis is prioritized from where the crosshair sits.
@@ -954,8 +965,13 @@ public partial class Pilot : VehicleComponent
         float sched = 1f;
         if (YawGainScheduleRefSpeed > 1e-3f && speed > 1e-3f)
             sched = Mathf.Clamp((YawGainScheduleRefSpeed / speed) * (YawGainScheduleRefSpeed / speed), YawGainScheduleMin, YawGainScheduleMax);
+        // The integral keeps YawIntegralScheduleKeep of its unscheduled value:
+        // P/D scale fully (that's what kills the ring), but the integral is the
+        // only trim authority against the fin's weathercock moment — scaling it
+        // fully starved the steady-state reach at high speed.
+        float schedKi = sched + (1f - sched) * YawIntegralScheduleKeep;
         float yawCmd = RateDampedPi(ref _yawInt, ref _yawLastCmd,
-            yawErr, yawRate, dt, YawKp * sched, YawKi * sched, YawKd * sched,
+            yawErr, yawRate, dt, YawKp * sched, YawKi * schedKi, YawKd * sched,
             MaxCommandDeg, CommandRateDegPerSec);
 
         // In-game yaw-vs-target monitor (see LogYawVsTarget): logs the live
