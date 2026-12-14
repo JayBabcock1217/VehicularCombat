@@ -485,11 +485,25 @@ public partial class Pilot : VehicleComponent
     /// from a clean slate, and by the disengage path.</summary>
     public void ResetPidPublic() => ResetPid();
 
+    // One-shot gain dump: the FIRST real-time control step prints the gains
+    // actually in effect, so a stale-DLL run (Godot loads the LAST `dotnet
+    // build` output) is provable from the log instead of guesswork.
+    private bool _gainDumped;
+
     public override void _Process(double delta)
     {
         // The headless server only reads stats; editor never _Process-es.
         if (Vehicles.IsServer) return;
         if (ManualMode) return; // the offline tuner drives ManualStep() instead
+
+        if (!_gainDumped)
+        {
+            _gainDumped = true;
+            GD.Print($"[PILOT GAINS] P={PitchKp:F3} I={PitchKi:F3} D={PitchKd:F3} | " +
+                     $"R={RollKp:F3} I={RollKi:F3} D={RollKd:F3} | " +
+                     $"Y={YawKp:F3} I={YawKi:F3} D={YawKd:F3} | cone={AimOnRangeDeg:F1}° " +
+                     $"yawBankGate={YawBankCutoffDeg:F1}+{YawBankFadeDeg:F1}° cmdRate={CommandRateDegPerSec:F0}°/s");
+        }
 
         var rig = Host as AirplaneRig;
         if (rig == null) return;
