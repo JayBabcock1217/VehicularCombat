@@ -490,6 +490,27 @@ public partial class Pilot : VehicleComponent
     // build` output) is provable from the log instead of guesswork.
     private bool _gainDumped;
 
+    // Periodic YAW-VS-TARGET monitor: every 0.25 s of real-time flight, log the
+    // heading error (aim azimuth vs nose heading), the yaw command, and the
+    // live yaw rate — the in-game counterpart of the probe's yaw columns.
+    // This catches what the headless probe can't: mouse-aim noise, frame-dt
+    // variation, and any live-loop oscillation the fixed-step probe misses.
+    private float _yawLogAccum;
+    private ulong _yawLogStartMs;
+    private bool _yawLogStarted;
+
+    private void LogYawVsTarget(float yawErr, float yawCmd, float yawRate, float dt)
+    {
+        if (!_yawLogStarted) { _yawLogStarted = true; _yawLogStartMs = Time.GetTicksMsec(); }
+        _yawLogAccum += dt;
+        if (_yawLogAccum < 0.25f) return;
+        _yawLogAccum = 0f;
+        float aimHdg = Mathf.RadToDeg(Mathf.Atan2(-DesiredDirection.Z, DesiredDirection.X));
+        var noseH = (Host as AirplaneRig)?.GetNodeOrNull<FlightModel>("FlightModel")?.Attitude.X.Normalized() ?? Vector3.Right;
+        float noseHdg = Mathf.RadToDeg(Mathf.Atan2(-noseH.Z, noseH.X));
+        GD.Print($"[YAW t={(Time.GetTicksMsec() - _yawLogStartMs) / 1000.0:F2}s] aim={aimHdg,7:F1}° nose={noseHdg,7:F1}° err={yawErr,6:F1}° cmd={yawCmd,6:F1}° rate={yawRate,6:F1}°/s bank={DebugBankActualDeg,7:F1}°");
+    }
+
     public override void _Process(double delta)
     {
         // The headless server only reads stats; editor never _Process-es.
@@ -911,6 +932,10 @@ public partial class Pilot : VehicleComponent
         float yawCmd = RateDampedPi(ref _yawInt, ref _yawLastCmd,
             yawErr, yawRate, dt, YawKp, YawKi, YawKd,
             MaxCommandDeg, CommandRateDegPerSec);
+
+        // In-game yaw-vs-target monitor (see LogYawVsTarget): logs the live
+        // heading error, command, and rate every 0.25 s.
+        LogYawVsTarget(yawErr, yawCmd, yawRate, dt);
 
         // Relay overrides (offline tuner auto-tune) win over the PID outputs.
         if (!float.IsNaN(_relayPitchCmd)) pitchCmd = _relayPitchCmd;
