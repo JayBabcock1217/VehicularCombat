@@ -199,9 +199,13 @@ public partial class FlyTestDriver : Node
         aoa = n > 0 ? aoa / n : 0f;
         GD.Print($"[FLYTEST t={_t:F0}s] pos=({p.X:F0},{p.Y:F0},{p.Z:F0}) " +
                  $"spd={v.Length():F0} m/s hdg={heading:F0}° aoa={aoa:F1}° " +
-                 $"G={_fm.LoadFactorG:F2} gcmd={_pilot.LastPitchGCmdG:F2} " +
+                 $"G={_fm.LoadFactorG:F2} " +
                  $"pitch={_pilot.LastPitchCmdDeg:F1}° roll={_pilot.LastRollCmdDeg:F1}° " +
                  $"yaw={_pilot.LastYawCmdDeg:F1}° {SurfacesSummary()} " +
+                 $"axis[pErr={_pilot.DebugPitchOffsetDeg:F1} rErr={_pilot.DebugRollOffsetDeg:F1} yErr={_pilot.DebugYawOffsetDeg:F1} " +
+                 $"roll={_pilot.DebugRollTargetDeg:F1}° bank={_pilot.DebugBankActualDeg:F1}° " +
+                 $"mode={(_pilot.DebugTurnModeWeight > 0.5f ? "ROLL" : "YAW")}({_pilot.DebugTurnModeWeight:F2}) " +
+                 $"pRate={_pilot.DebugPitchRateDegPerSec:F1} bRate={_pilot.DebugBankRateDegPerSec:F1}] " +
                  $"engaged={_pilot.Engaged} grounded={_fm.Grounded}");
     }
 

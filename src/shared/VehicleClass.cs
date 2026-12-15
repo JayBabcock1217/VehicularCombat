@@ -129,7 +129,7 @@ public static class VehicleClassRegistry
             _byId[def.Id] = def;
         }
         _loaded = true;
-        GD.Print($"VehicleClassRegistry: loaded {_byId.Count} vehicle classes from {path}");
+        // (Silenced: the startup banner is not needed for tuning runs.)
     }
 
     public static void Reset() { _byId.Clear(); _loaded = false; }

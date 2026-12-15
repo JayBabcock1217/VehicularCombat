@@ -128,8 +128,16 @@ public partial class Airfoil : VehicleComponent
         // commanded target at the servo rate. Runs on client + fly-test
         // (non-server); cheap no-op when nothing is commanded.
         if (Vehicles.IsServer) return;
+        if (ManualMode) return; // the offline tuner drives ManualStep() instead
         StepServos((float)delta);
     }
+
+    /// <summary>When true, _Process does not step the servos; the offline tuner
+    /// drives <see cref="ManualStep"/> for deterministic trials.</summary>
+    public bool ManualMode { get; set; }
+
+    /// <summary>Step the servos by dt seconds (offline tuner hook).</summary>
+    public void ManualStep(float dt) => StepServos(dt);
 
     /// <summary>
     /// Give this airfoil its OWN copies of any control surface it shares with
@@ -403,6 +411,40 @@ public partial class Airfoil : VehicleComponent
         var s = Surfaces[i];
         if (s == null || s.Kind == ControlSurfaceKind.None) return;
         s.TargetDeflectionDeg = s.ClampCommand(cmdDeg);
+    }
+
+    /// <summary>Zero every surface's target AND actual deflection (test/tooling
+    /// hook — the offline tuner resets all surfaces between gain trials).</summary>
+    public void ResetSurfaces()
+    {
+        if (Surfaces == null) return;
+        foreach (var s in Surfaces)
+        {
+            if (s == null) continue;
+            s.TargetDeflectionDeg = 0f;
+            s.CurrentDeflectionDeg = 0f;
+        }
+    }
+
+    /// <summary>True if this airfoil carries at least one rudder surface (used
+    /// by the FlightModel's RudderMomentGain to scale the rudder's yaw
+    /// authority without touching the wing/fin lift).</summary>
+    public bool HasRudderSurface()
+    {
+        if (Surfaces == null) return false;
+        foreach (var s in Surfaces)
+            if (s != null && s.Kind == ControlSurfaceKind.Rudder) return true;
+        return false;
+    }
+
+    /// <summary>Current rudder deflection (deg), or 0 if no rudder. Used by the
+    /// FlightModel's direct rudder moment.</summary>
+    public float GetRudderDeflectionDeg()
+    {
+        if (Surfaces == null) return 0f;
+        foreach (var s in Surfaces)
+            if (s != null && s.Kind == ControlSurfaceKind.Rudder) return s.CurrentDeflectionDeg;
+        return 0f;
     }
 
     /// <summary>

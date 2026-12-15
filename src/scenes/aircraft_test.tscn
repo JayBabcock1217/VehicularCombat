@@ -7,4 +7,4 @@
 script = ExtResource("1_driver")
 AircraftScene = ExtResource("2_om1ir")
 SpawnVelocity = Vector3(300, 0, 0)
-DebugBeamThickness = 0.30000000000000004
+DebugBeamThickness = 0.7999999999999999

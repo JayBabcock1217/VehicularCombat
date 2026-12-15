@@ -409,7 +409,6 @@ PitchKi = 0.35
 RollKp = 0.072000004
 RollKi = 0.0
 RollKd = 0.14
-YawKi = 0.5
 MaxCommandDeg = 45.0
 MaxPitchCommandDeg = 8.0
 CrosshairTexture = ExtResource("9_o06fr")

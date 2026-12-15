@@ -122,9 +122,10 @@ public partial class AircraftTestDriver : Node
 
     public override void _Process(double delta)
     {
-        // Push the player's throttle into the flight model (same as the client).
+        // Throttle is FORCED to full (100%) — the test scene always runs at max
+        // thrust so the flight tests aren't confounded by throttle position.
         if (_fm != null)
-            _fm.ThrottleTarget = _input.Throttle;
+            _fm.ThrottleTarget = 1f;
 
         // Feed the Pilot the direction the mouse is indicating (same as the
         // client): "air realistic" aim — the plane flies where the camera
@@ -171,6 +172,7 @@ public partial class AircraftTestDriver : Node
                 Vector3 aim = _input.FreeLookActive
                     ? _input.AimLookDirection
                     : _camera.CameraFront;
+                // Feed the LIVE aim — all three axes track the crosshair.
                 _pilot.SetDesiredDirection(aim);
             }
         }
@@ -278,12 +280,21 @@ public partial class AircraftTestDriver : Node
                 ? $"pitch {_pilot.LastPitchCmdDeg:F1}°  roll {_pilot.LastRollCmdDeg:F1}°  yaw {_pilot.LastYawCmdDeg:F1}°"
                 : "idle (ESC to capture mouse)";
 
+        // PILOT INNER-STATE debug: per-axis errors vs actuals and the turn-mode
+        // gate — everything needed to SEE why the nose is where it is.
+        string dbg = _pilot == null ? ""
+            : $"  |  pErr {_pilot.DebugPitchOffsetDeg:F1}° act {_pilot.DebugPitchActualDeg:F1}°  " +
+              $"bank tgt {_pilot.DebugRollTargetDeg:F1}° act {_pilot.DebugBankActualDeg:F1}°  " +
+              $"yErr {_pilot.DebugYawOffsetDeg:F1}°  " +
+              $"mode {( _pilot.DebugTurnModeWeight > 0.5f ? "ROLL" : "YAW")} ({_pilot.DebugTurnModeWeight:F2})  " +
+              $"rates p{_pilot.DebugPitchRateDegPerSec:F1} b{_pilot.DebugBankRateDegPerSec:F1}°/s";
+
         _telemetry.Text =
             $"{_plane.Name}   {speed:F0} m/s   alt {_fm.Position.Y:F0} m   AoA {aoa:F1}°   " +
             $"thr {_fm.Throttle * 100f:F0}%   {(_fm.Grounded ? "grounded" : "airborne")}\n" +
-            $"G: {_fm.LoadFactorG:F2} / {_pilot?.MaxPitchG ?? 9f:F1} (limit)   " +
-            $"G-cmd: x{(_pilot?.LastPitchGCmdG ?? 1f):F2}\n" +
+            $"G: {_fm.LoadFactorG:F2}\n" +
             $"Pilot: {pilot}\n" +
+            $"Pilot inner: {dbg}\n" +
             $"{WeaponLine(rig)}\n" +
             "ESC mouse · LShift/LCtrl throttle · R respawn · WASDQE manual stick · " +
             "LMB guns · Space fire selected · TAB cycle hardpoint";

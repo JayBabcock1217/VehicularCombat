@@ -18,6 +18,6 @@ public partial class Bootstrap : Node
         VehicleTypeRegistry.Load();
         Mode mode = GameConfig.ResolveMode();
         Vehicles.Init(mode);
-        GD.Print($"Bootstrap: running as {mode}; {VehicleClassRegistry.All.Count} vehicle classes, {VehicleTypeRegistry.FactionIds.Count} faction(s) in the vehicle catalog.");
+        // (Silenced: the startup banner is not needed for tuning runs.)
     }
 }

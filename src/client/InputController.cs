@@ -212,8 +212,8 @@ public partial class InputController : Node
         // Free-look (hold C): track the held state and handle the snap-back.
         // While C is held, CamYaw/CamPitch are driven by the mouse (see
         // _UnhandledInput) and the aim is frozen. The moment C is RELEASED,
-        // the camera snaps back to the aim direction (Cam = Aim) so the chase
-        // cam re-centers on where the aircraft is flying.
+        // the camera snaps back to the aim direction so the chase cam
+        // re-centers on where the aircraft is flying.
         bool wasFreeLook = FreeLookActive;
         FreeLookActive = InGame && Input.IsKeyPressed(FreeLookKey);
         if (wasFreeLook && !FreeLookActive)

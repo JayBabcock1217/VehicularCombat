@@ -276,7 +276,7 @@ public static class VehicleTypeRegistry
             _catalog[fid] = typesDict;
         }
         _loaded = true;
-        GD.Print($"VehicleTypeRegistry: loaded {_catalog.Count} faction(s) from {path}");
+        // (Silenced: the startup banner is not needed for tuning runs.)
     }
 
     /// <summary>

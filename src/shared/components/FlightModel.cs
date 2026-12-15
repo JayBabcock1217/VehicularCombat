@@ -40,7 +40,22 @@ public partial class FlightModel : Node3D
     [Export] public float BaselineDragCoef { get; set; } = 0.02f;
 
     /// <summary>Artificial angular damping (1/s) — keeps the 6-DOF stable.</summary>
-    [Export] public float AngularDamping { get; set; } = 0.8f;
+    [Export] public float AngularDamping { get; set; } = 1.6f;
+
+    /// <summary>Extra YAW-rate damping (1/s) applied ONLY to the Y axis, on top
+    /// of <see cref="AngularDamping"/>. The rudder is a force device: its sideslip
+    /// feeds roll/pitch through the airfoil geometry and the fin fights the
+    /// rudder, so an undamped yaw axis rings and diverges under any strong
+    /// command (measured: yaw rate ±500°/s with the bank swinging ±45°). This
+    /// term damps the yaw rate directly so the rate law's feedforward settles
+    /// instead of ringing. 0 = off (legacy).</summary>
+    [Export] public float YawAngularDamping { get; set; } = 0f;
+
+    /// <summary>Extra ROLL-rate damping (1/s) applied ONLY to the X axis, on top
+    /// of <see cref="AngularDamping"/>. Same rationale as
+    /// <see cref="YawAngularDamping"/>: the rudder's sideslip excites roll, and
+    /// an undamped roll axis rings. 0 = off (legacy).</summary>
+    [Export] public float RollAngularDamping { get; set; } = 0f;
 
     /// <summary>Vertical-fin weathercock stiffness (1/s²). The fin produces a
     /// restoring yaw moment proportional to the sideslip angle β (the angle
@@ -61,8 +76,29 @@ public partial class FlightModel : Node3D
     /// Default 150.</summary>
     [Export] public float YawStiffnessRefSpeed { get; set; } = 150f;
 
-    /// <summary>Hard clamp on |ω| (rad/s) — prevents divergence spirals.</summary>
-    [Export] public float MaxAngularVel { get; set; } = 12f;
+    /// <summary>Moment gain applied to the YAW (Y-axis) component of any
+    /// airfoil that carries a rudder surface. The rudder's natural side force
+    /// is too weak to overcome the fin weathercock + yaw inertia (full 40°
+    /// rudder moved the heading only ~10° in 3 s and rang), so this multiplies
+    /// its yaw moment to give the rudder real authority. 1 = natural (off).
+    /// Applied per-airfoil: an airfoil whose surfaces include a rudder has its
+    /// MomentBody.Y scaled by this. The vertical stabilizer carries ONLY the
+    /// rudder, so scaling its whole yaw moment is exactly the rudder's.</summary>
+    [Export] public float RudderMomentGain { get; set; } = 1f;
+
+    /// <summary>Direct yaw moment per radian of rudder deflection (1/s² of
+    /// angular acceleration, inertia-scaled). The rudder's TRUE turning authority:
+    /// a clean moment proportional to deflection that bypasses the AoA/sideslip
+    /// force path, so it can't be cancelled by the fin's weathercock moment.
+    /// Scaled by (v/vRef)² like real aero. 0 disables.</summary>
+    [Export] public float RudderDirectMoment { get; set; } = 0f;
+
+    /// <summary>Hard clamp on |ω| (rad/s) — prevents divergence spirals.
+    /// Raised from 12 (687°/s) which was BELOW the aileron's achievable roll
+    /// rate, so the cap — not the aileron — set the roll rate and the roll
+    /// limit-cycled against it. 30 rad/s (1719°/s) is above any commanded rate,
+    /// so the aileron controls roll and the stopping-distance law can brake.</summary>
+    [Export] public float MaxAngularVel { get; set; } = 30f;
 
     /// <summary>Integration substep (s). 1/240 is plenty stable for these dynamics.</summary>
     [Export] public float SubStep { get; set; } = 1f / 240f;
@@ -83,6 +119,8 @@ public partial class FlightModel : Node3D
     // pull reads several g. Smoothed lightly so the HUD is readable.
     private Vector3 _nonGravForceAvg = Vector3.Zero;
     private float _loadFactorG = 1f;
+    private float _loadFactorGInstant = 1f;
+    private float _loadFactorGLimiter = 1f; // short-filtered G for the ceiling
     private float _lastGTime = -1f;
 
     // Cached engine data (body-local position + direction + thrust), computed once on ready.
@@ -126,9 +164,24 @@ public partial class FlightModel : Node3D
     /// </summary>
     public float LoadFactorG => _loadFactorG;
 
+    /// <summary>The UNsmoothed instantaneous load factor magnitude (g), for
+    /// feedback loops that must not lag (e.g. the Pilot's G ceiling).</summary>
+    public float LoadFactorGInstant => _loadFactorGInstant;
+
+    /// <summary>Short-filtered load factor (~60 ms): fast enough to catch a
+    /// real sustained pull, but immune to the microsecond spikes a surface
+    /// deflection creates. Used by the Pilot's G ceiling so the limiter reacts
+    /// to REAL G loads, not integration transients.</summary>
+    public float LoadFactorGLimiter => _loadFactorGLimiter;
+
     /// <summary>The vehicle's mass (kg) as resolved from the rig aggregate. Exposed
     /// so the Pilot's lift feedforward (AoA whose lift equals weight) can use it.</summary>
     public float Mass => _mass;
+
+    /// <summary>Yaw inertia about the CoM (kg·m²). Exposed so the Pilot's yaw
+    /// RATE feedforward (cmd = rateCmd / plantGain) can size the rudder moment
+    /// the airframe actually needs to achieve a commanded yaw rate.</summary>
+    public float YawInertia => _iyy;
 
     public override void _Ready()
     {
@@ -206,19 +259,38 @@ public partial class FlightModel : Node3D
         _position = _root != null ? _root.Position : Vector3.Zero;
         _attitude = _root != null ? _root.Basis : Basis.Identity;
         _ready = true;
-        GD.Print($"FlightModel '{Name}': {_engines.Count} engine(s), {_airfoils.Count} airfoil(s), " +
-                 $"mass={_mass:F0} kg, area={_totalArea:F1} m², com=({_ComPrint()}), " +
-                 $"I=({_ixx:F0},{_iyy:F0},{_izz:F0})");
+        // (Silenced: the startup banner is not needed for tuning runs.)
     }
 
     private string _ComPrint() => $"{ComBody.X:F1},{ComBody.Y:F1},{ComBody.Z:F1}";
 
     public override void _Process(double delta)
     {
+        if (ManualMode) return; // the offline tuner drives ManualStep() instead
         if (!_ready || _root == null || _root.IsInsideTree() == false) return;
         float dt = (float)delta;
         if (dt <= 0f) return;
 
+        StepFrame(dt);
+    }
+
+    /// <summary>When true, _Process is a no-op and the simulation is driven
+    /// exclusively by <see cref="ManualStep"/> (offline tuner / deterministic
+    /// trials). Default false = normal real-time operation.</summary>
+    public bool ManualMode { get; set; }
+
+    /// <summary>Advance the simulation by dt seconds (throttle spool + fixed
+    /// substeps + root transform write). Same math as _Process — used by the
+    /// offline tuner for deterministic, real-time-independent trials.</summary>
+    public void ManualStep(float dt)
+    {
+        if (!_ready || _root == null) return;
+        if (dt <= 0f) return;
+        StepFrame(dt);
+    }
+
+    private void StepFrame(float dt)
+    {
         // 1. Throttle spool (rate = 1/slowest engine's spool time).
         float spoolSec = 0f;
         foreach (var e in _engineCache) spoolSec = Mathf.Max(spoolSec, e.SpoolSec);
@@ -248,7 +320,6 @@ public partial class FlightModel : Node3D
         // 5. Write the root transform (visual + source of truth).
         _root.Position = _position;
         _root.Basis = _attitude;
-
     }
 
     /// <summary>One fixed integration substep.</summary>
@@ -286,7 +357,37 @@ public partial class FlightModel : Node3D
             var res = a.ComputeAero(_velocity, _attitude, AirDensity, ComBody);
             fAero += res.ForceWorld;
             forceWorld += res.ForceWorld;
-            momentBody += res.MomentBody;
+            Vector3 m = res.MomentBody;
+            // Rudder moment gain: scale the yaw moment of any airfoil that
+            // carries a rudder (the vertical stabilizer holds ONLY the rudder,
+            // so this is exactly the rudder's yaw authority). Gives the rudder
+            // real turning power instead of being overpowered by the fin.
+            // NOTE: this scales the TOTAL airfoil moment (sideslip weathercock +
+            // rudder deflection), so it amplifies BOTH. The sideslip weathercock
+            // moment is what FIGHTS the turn, so raising this gain strengthens
+            // the very moment opposing the rudder — which is why more gain made
+            // the freeze worse. The rudder's true authority must come from a
+            // DIRECT moment (RudderDirectMoment) that depends only on deflection.
+            if (Mathf.Abs(RudderMomentGain - 1f) > 1e-3f && a.HasRudderSurface())
+                m.Y *= RudderMomentGain;
+            momentBody += m;
+            // Direct rudder moment: a clean yaw moment proportional to rudder
+            // deflection, INDEPENDENT of the AoA/sideslip path. This is the
+            // rudder's true turning authority — it can't be cancelled by the
+            // fin's weathercock moment because it doesn't go through the aero
+            // force path at all. Scaled by dynamic pressure so it fades with
+            // speed like a real control surface. Sign: a NEGATIVE rudder
+            // deflection (nose-right command) must produce a NEGATIVE yaw moment
+            // (ω.Y negative = nose right), so the moment carries the SAME sign
+            // as the deflection.
+            if (a.HasRudderSurface() && Mathf.Abs(RudderDirectMoment) > 1e-4f)
+            {
+                float rDefl = a.GetRudderDeflectionDeg();
+                float q = 0.5f * AirDensity * speed * speed;
+                float qRef = 0.5f * AirDensity * YawStiffnessRefSpeed * YawStiffnessRefSpeed;
+                float scale = q / Mathf.Max(qRef, 1f);
+                momentBody.Y += -RudderDirectMoment * Mathf.DegToRad(rDefl) * scale * _iyy;
+            }
         }
 
         // Parasite drag (fuselage etc.) on total area, opposing velocity.
@@ -305,16 +406,35 @@ public partial class FlightModel : Node3D
         if (gMag > 1e-4f && _mass > 0f)
         {
             Vector3 instG = nonGrav / (_mass * gMag);
+            _loadFactorGInstant = instG.Length();
             // Exponential smoothing (~0.2 s) so the HUD number is readable
             // without hiding real G loads.
             float a = 1f - Mathf.Exp(-h / 0.2f);
             _loadFactorG = Mathf.Lerp(_loadFactorG, instG.Length(), a);
+            // Short filter (~60 ms) for the G-ceiling limiter: reacts to real
+            // sustained G but ignores the sub-frame spikes a surface snap makes.
+            float aLim = 1f - Mathf.Exp(-h / 0.06f);
+            _loadFactorGLimiter = Mathf.Lerp(_loadFactorGLimiter, instG.Length(), aLim);
         }
 
         // --- Moments (body) -----------------------------------------------------
         Vector3 inertiaOmega = new Vector3(_ixx * _omega.X, _iyy * _omega.Y, _izz * _omega.Z);
         Vector3 gyro = _omega.Cross(inertiaOmega);
         Vector3 damping = -_omega * AngularDamping;
+
+        // Per-axis extra rate damping (yaw + roll), scaled by the axis inertia so
+        // the value is in 1/s (a damping RATE: the axis's rate decays with time
+        // constant 1/this). The rudder is a FORCE device: its sideslip feeds
+        // roll/pitch through the airfoil geometry and the fin fights the rudder,
+        // so an undamped yaw/roll axis rings and diverges under any strong
+        // command. NOTE: the legacy AngularDamping above is in raw moment units
+        // (N·m per rad/s) and is ~10000× too weak to matter at this inertia —
+        // these terms are inertia-scaled so a value of e.g. 4.0 means a real
+        // 0.25 s time constant.
+        if (Mathf.Abs(YawAngularDamping) > 1e-4f)
+            damping.Y -= _omega.Y * YawAngularDamping * _iyy;
+        if (Mathf.Abs(RollAngularDamping) > 1e-4f)
+            damping.X -= _omega.X * RollAngularDamping * _ixx;
 
         // Vertical-fin weathercock (yaw stability + damping). The fin sits behind
         // the CoM, so a sideslip angle β (nose off the velocity vector) pushes the
@@ -396,6 +516,10 @@ public partial class FlightModel : Node3D
             _root.Basis = attitude;
         }
     }
+
+    /// <summary>Set the throttle directly, skipping the spool ramp (test/tooling
+    /// hook — the offline tuner seeds every trial at full throttle).</summary>
+    public void SetThrottleImmediate(float t) => Throttle = Mathf.Clamp(t, 0f, 1f);
 
     /// <summary>
     /// Desync guard: if the server's position has drifted, blend (or snap) back.

@@ -247,11 +247,9 @@ public partial class Hud : CanvasLayer
             _controlLabel.Text = "";
         }
 
-        // G-meter: live load factor vs the Pilot's pitch G limit.
+        // G-meter: live load factor.
         var fm = _client.LocalFlightModel;
-        if (fm != null && pilot != null)
-            _gLabel.Text = $"G: {fm.LoadFactorG:F2} / {pilot.MaxPitchG:F1} (limit)";
-        else if (fm != null)
+        if (fm != null)
             _gLabel.Text = $"G: {fm.LoadFactorG:F2}";
         else
             _gLabel.Text = "";

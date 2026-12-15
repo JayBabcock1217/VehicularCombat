@@ -62,7 +62,7 @@ public partial class VehicleRig : Node3D
             foreach (var c in Components) c.OnClientReady();
         }
 
-        GD.Print($"VehicleRig '{Name}': {Components.Count} component(s) — {DescribeAggregate()}");
+        // (Silenced: the startup banner is not needed for tuning runs.)
     }
 
     public override void _ExitTree()
