@@ -545,25 +545,27 @@ public partial class Pilot : VehicleComponent
     // build` output) is provable from the log instead of guesswork.
     private bool _gainDumped;
 
-    // Periodic YAW-VS-TARGET monitor: every 0.25 s of real-time flight, log the
-    // heading error (aim azimuth vs nose heading), the yaw command, and the
-    // live yaw rate — the in-game counterpart of the probe's yaw columns.
-    // This catches what the headless probe can't: mouse-aim noise, frame-dt
-    // variation, and any live-loop oscillation the fixed-step probe misses.
-    private float _yawLogAccum;
-    private ulong _yawLogStartMs;
-    private bool _yawLogStarted;
+    // Periodic PITCH-VS-TARGET monitor: every 0.25 s of real-time flight, log
+    // the elevation error (aim elevation vs nose elevation), the pitch command,
+    // and the live pitch rate — the in-game counterpart of the probe's pitch
+    // columns. This catches what the headless probe can't: mouse-aim noise,
+    // frame-dt variation, and any live-loop oscillation the fixed-step probe
+    // misses. (Replaced the yaw monitor — the yaw axis is settled.)
+    private float _pitchLogAccum;
+    private ulong _pitchLogStartMs;
+    private bool _pitchLogStarted;
 
-    private void LogYawVsTarget(float yawErr, float yawCmd, float yawRate, float dt)
+    private void LogPitchVsTarget(float pitchErr, float pitchCmd, float pitchRate, float dt)
     {
-        if (!_yawLogStarted) { _yawLogStarted = true; _yawLogStartMs = Time.GetTicksMsec(); }
-        _yawLogAccum += dt;
-        if (_yawLogAccum < 0.25f) return;
-        _yawLogAccum = 0f;
-        float aimHdg = Mathf.RadToDeg(Mathf.Atan2(-DesiredDirection.Z, DesiredDirection.X));
-        var noseH = (Host as AirplaneRig)?.GetNodeOrNull<FlightModel>("FlightModel")?.Attitude.X.Normalized() ?? Vector3.Right;
-        float noseHdg = Mathf.RadToDeg(Mathf.Atan2(-noseH.Z, noseH.X));
-        GD.Print($"[YAW t={(Time.GetTicksMsec() - _yawLogStartMs) / 1000.0:F2}s] aim={aimHdg,7:F1}° nose={noseHdg,7:F1}° err={yawErr,6:F1}° cmd={yawCmd,6:F1}° rate={yawRate,6:F1}°/s bank={DebugBankActualDeg,7:F1}°");
+        if (!_pitchLogStarted) { _pitchLogStarted = true; _pitchLogStartMs = Time.GetTicksMsec(); }
+        _pitchLogAccum += dt;
+        if (_pitchLogAccum < 0.25f) return;
+        _pitchLogAccum = 0f;
+        var fm = (Host as AirplaneRig)?.GetNodeOrNull<FlightModel>("FlightModel");
+        Vector3 nose = fm?.Attitude.X.Normalized() ?? Vector3.Right;
+        float aimElev = Mathf.RadToDeg(Mathf.Asin(Mathf.Clamp(DesiredDirection.Y, -1f, 1f)));
+        float noseElev = Mathf.RadToDeg(Mathf.Asin(Mathf.Clamp(nose.Y, -1f, 1f)));
+        GD.Print($"[PITCH t={(Time.GetTicksMsec() - _pitchLogStartMs) / 1000.0:F2}s] aim={aimElev,7:F1}° nose={noseElev,7:F1}° err={pitchErr,6:F1}° cmd={pitchCmd,6:F1}° rate={pitchRate,6:F1}°/s G={(fm?.LoadFactorG ?? 1f):F2}");
     }
 
     public override void _Process(double delta)
@@ -1071,10 +1073,6 @@ public partial class Pilot : VehicleComponent
             yawErr, yawRate * yawAuth, dt, YawKp * sched, YawKi * schedKi, YawKd * sched,
             MaxCommandDeg, CommandRateDegPerSec);
 
-        // In-game yaw-vs-target monitor (see LogYawVsTarget): logs the live
-        // heading error, command, and rate every 0.25 s.
-        LogYawVsTarget(yawErr, yawCmd, yawRate, dt);
-
         // Relay overrides (offline tuner auto-tune) win over the PID outputs.
         if (!float.IsNaN(_relayPitchCmd)) pitchCmd = _relayPitchCmd;
         if (!float.IsNaN(_relayRollCmd)) rollCmd = _relayRollCmd;
@@ -1083,6 +1081,10 @@ public partial class Pilot : VehicleComponent
         LastPitchCmdDeg = pitchCmd;
         LastRollCmdDeg = rollCmd;
         LastYawCmdDeg = yawCmd;
+
+        // In-game pitch-vs-target monitor (see LogPitchVsTarget): logs the live
+        // elevation error, command, rate, and G every 0.25 s.
+        LogPitchVsTarget(pitchErr, pitchCmd, pitchRate, dt);
 
         RouteCommands(rig);
     }
