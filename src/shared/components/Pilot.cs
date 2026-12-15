@@ -74,6 +74,18 @@ public partial class Pilot : VehicleComponent
     /// <summary>Minimum ease factor: the command never falls below this
     /// fraction of the PID output while approach easing is active.</summary>
     [Export] public float PitchApproachEaseMin { get; set; } = 0.35f;
+
+    /// <summary>Cone-entry pitch-rate cancellation: when the cone gate flips
+    /// from ROLL mode to YAW mode (the nose has entered the cone and the wings
+    /// are about to go level), any live pitch rate is a stored-up climb the
+    /// aircraft keeps carrying — so the pilot FIRST counters it (elevator
+    /// deflected against the rate, sized to bleed it off over the cancellation
+    /// time) before the wings-level pitch law takes over. 0 = off.</summary>
+    [Export] public bool CancelPitchRateOnConeEntry { get; set; } = true;
+    /// <summary>Time (s) over which the pitch rate is bled off once the cone is
+    /// entered: the counter command equals rate / time, so a 20°/s climb is
+    /// fully cancelled in ~1 s of continuous counter-deflection.</summary>
+    [Export] public float ConeEntryCancelSec { get; set; } = 1f;
     /// <summary>G-LOAD LIMIT (g). The ceiling on the load factor the pitch axis
     /// will command: as the measured G approaches the limit, the pitch authority
     /// tapers linearly to zero, so the aircraft can never be pulled past this G
@@ -484,6 +496,13 @@ public partial class Pilot : VehicleComponent
     private float _pitchInt, _rollInt, _yawInt;
     private float _pitchLastCmd = float.NaN, _rollLastCmd = float.NaN, _yawLastCmd = float.NaN;
 
+    // Cone-entry pitch-rate cancellation window (see the pitch section): the
+    // counter command and its expiry time (seconds, monotonic via
+    // Time.GetTicksMsec). Both live on the component so the window survives
+    // between control steps; ResetPid clears them.
+    private double _coneEntryCancelUntil = 0.0;
+    private float _coneEntryCancelCmd = 0f;
+
     // Bank-demand latch: once the bank has converged on the demanded bank,
     // the demand is FROZEN so attitude changes (pitching, roll oscillation,
     // bank unwinding) can't feed back into it. Without the latch, the ⊥nose
@@ -549,6 +568,8 @@ public partial class Pilot : VehicleComponent
     {
         _pitchInt = _rollInt = _yawInt = 0f;
         _pitchLastCmd = _rollLastCmd = _yawLastCmd = float.NaN;
+        _coneEntryCancelUntil = 0.0;
+        _coneEntryCancelCmd = 0f;
         TurnModeUsingRoll = false;
     }
 
@@ -869,8 +890,14 @@ public partial class Pilot : VehicleComponent
         float gateTarget = gateRoll ? 1f : 0f;
         if (!float.IsNaN(_forcedTurnModeRoll)) gateTarget = _forcedTurnModeRoll;
         else if (!float.IsNaN(_forcedBankTarget)) gateTarget = 1f;
+        bool wasRoll = TurnModeUsingRoll;
         TurnModeUsingRoll = gateTarget > 0.5f;
         DebugTurnModeWeight = gateTarget;
+        // CONE ENTRY = the ROLL→YAW edge. When it fires and the aircraft has a
+        // live pitch rate, the pitch rate must be cancelled FIRST (before the
+        // wings-level pitch law takes over) — the edge is detected here, the
+        // counter is applied below.
+        bool coneEntryEdge = wasRoll && !TurnModeUsingRoll && CancelPitchRateOnConeEntry;
 
         // --- Bank targets -----------------------------------------------------
         // Flat mode: ZERO (the wings hold level with the horizon while pitch +
@@ -956,6 +983,23 @@ public partial class Pilot : VehicleComponent
         DebugPitchCmdD = -PitchKd * pitchRate;
         rawCmd = Mathf.Clamp(rawCmd, -pitchLimit, pitchLimit);
         float gatedTarget = rawCmd * pitchAuth;
+        // CONE-ENTRY PITCH-RATE CANCELLATION: on the ROLL→YAW edge the pilot
+        // first bleeds off the live pitch rate — a stored-up climb that would
+        // otherwise carry the nose past the crosshair once the wings go level.
+        // The counter command (opposite sign, magnitude rate/time) REPLACES the
+        // PID target for ConeEntryCancelSec, then the normal law resumes from
+        // the current command (no snap). It releases early if the rate dies
+        // first, never fires at the G-ceiling (ceiling law wins), and only acts
+        // when a real rate exists (a zero-rate entry gets no counter).
+        if (coneEntryEdge && !gCeiling && Mathf.Abs(pitchRate) > 1e-2f)
+        {
+            float cancelCmd = -Mathf.Sign(pitchRate) * Mathf.Abs(pitchRate) / Mathf.Max(ConeEntryCancelSec, 0.05f);
+            _coneEntryCancelCmd = Mathf.Clamp(cancelCmd, -pitchLimit, pitchLimit);
+            _coneEntryCancelUntil = Time.GetTicksMsec() / 1000.0 + ConeEntryCancelSec;
+        }
+        bool cancelActive = _coneEntryCancelUntil > 0.0
+            && Time.GetTicksMsec() / 1000.0 < _coneEntryCancelUntil
+            && Mathf.Abs(pitchRate) > 1e-2f; // still bleeding, rate alive
         float pitchCmd;
         if (gCeiling && !float.IsNaN(_pitchLastCmd))
         {
@@ -969,6 +1013,16 @@ public partial class Pilot : VehicleComponent
             // ANGLE, never cut pull". The hold releases the moment G drops
             // below the ceiling, so the PID resumes normal control.
             pitchCmd = _pitchLastCmd;
+        }
+        else if (cancelActive)
+        {
+            // CONE-ENTRY COUNTER: applied at FULL magnitude the instant it
+            // fires (it is the command that bleeds the rate — ramping it in
+            // would let the rate grow while the counter climbs). No snap risk:
+            // the counter is computed ONCE at the edge and held for the window,
+            // so it doesn't change mid-window; the command simply sits at the
+            // counter value until the window expires or the rate dies.
+            pitchCmd = _coneEntryCancelCmd;
         }
         else
         {
