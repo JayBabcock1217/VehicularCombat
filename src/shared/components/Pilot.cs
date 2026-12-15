@@ -57,6 +57,23 @@ public partial class Pilot : VehicleComponent
     /// error differentiation), damping the pitch double-integrator.</summary>
     [Export] public float PitchKd { get; set; } = 0.2f;
 
+    /// <summary>Approach prediction: when the nose is CLOSING on the aim fast
+    /// (rate in the aim direction) AND the remaining error is small, the PID
+    /// eases the command EARLY — before the error reaches zero — because the
+    /// aircraft's momentum will carry the nose past the crosshair otherwise.
+    /// Ease factor = 1 − clamp((rate − threshold) / span, min, 1) applied to
+    /// the command whenever the error is inside the prediction band. 0 = off.
+    /// </summary>
+    [Export] public float PitchApproachRateThreshold { get; set; } = 12f;
+    /// <summary>Error band (deg) inside which approach easing is active: the
+    /// nose is "close enough" that momentum would overshoot.</summary>
+    [Export] public float PitchApproachBandDeg { get; set; } = 20f;
+    /// <summary>Rate span (deg/s) over which the ease factor ramps 1 → min.
+    /// </summary>
+    [Export] public float PitchApproachEaseSpan { get; set; } = 30f;
+    /// <summary>Minimum ease factor: the command never falls below this
+    /// fraction of the PID output while approach easing is active.</summary>
+    [Export] public float PitchApproachEaseMin { get; set; } = 0.35f;
     /// <summary>G-LOAD LIMIT (g). The ceiling on the load factor the pitch axis
     /// will command: as the measured G approaches the limit, the pitch authority
     /// tapers linearly to zero, so the aircraft can never be pulled past this G
@@ -956,8 +973,29 @@ public partial class Pilot : VehicleComponent
         else
         {
             pitchCmd = gatedTarget;
+            // APPROACH PREDICTION: ease the command EARLY when the nose is
+            // closing on the aim fast and the error is small — momentum would
+            // otherwise carry the nose PAST the crosshair ("overshooting ...
+            // don't start slowing down soon enough"). The ease factor ramps
+            // 1 → min as the closing rate passes the threshold; it only acts
+            // inside the error band (the approach), never while the error is
+            // large (that would be "easing off too early" again). The G-
+            // ceiling hold above is NOT eased — the ceiling law wins.
+            if (PitchApproachRateThreshold > 0f)
+            {
+                bool closingTowardAim = pitchErr * pitchRate > 0f;
+                if (closingTowardAim && Mathf.Abs(pitchErr) < PitchApproachBandDeg)
+                {
+                    float over = Mathf.Abs(pitchRate) - PitchApproachRateThreshold;
+                    if (over > 0f)
+                    {
+                        float ease = Mathf.Clamp(1f - over / PitchApproachEaseSpan, PitchApproachEaseMin, 1f);
+                        pitchCmd *= ease;
+                    }
+                }
+            }
             if (!float.IsNaN(_pitchLastCmd))
-                pitchCmd = Mathf.MoveToward(_pitchLastCmd, gatedTarget, CommandRateDegPerSec * dt);
+                pitchCmd = Mathf.MoveToward(_pitchLastCmd, pitchCmd, CommandRateDegPerSec * dt);
         }
         _pitchLastCmd = pitchCmd;
         // BANK GATE — freeze REMOVED. It bled the integral by pitchErr·dt every
