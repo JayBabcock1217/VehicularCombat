@@ -960,13 +960,16 @@ public partial class Pilot : VehicleComponent
                 pitchCmd = Mathf.MoveToward(_pitchLastCmd, gatedTarget, CommandRateDegPerSec * dt);
         }
         _pitchLastCmd = pitchCmd;
-        // BANK GATE — freeze: the integral must not wind up against the gate,
-        // or the instant the bank reaches target the wound-up integral slams
-        // the elevator ("pitches absurdly hard"). The G-ceiling hold is NOT
-        // undone here: at the ceiling the integral must stay frozen even if the
-        // bank gate is also partially closed, or the elevator eases off below
-        // the pull that achieved 9g ("reaches the target too slowly").
-        if (pitchAuth < 0.99f && !gCeiling) _pitchInt -= pitchErr * dt;
+        // BANK GATE — freeze REMOVED. It bled the integral by pitchErr·dt every
+        // step the gate was partially closed — which in a banked turn is ALWAYS
+        // (the bank error exceeds tolerance for most of the turn). Measured in
+        // game: err locked at 6.3 deg with cmd stuck at 0.4 deg for 3+ s while
+        // the nose drooped — the integral was pinned at ~−7 deg and could never
+        // wind up, so the command sat at the gate floor. The freeze was
+        // anti-windup for the OLD bleed-based G-limiter; with the command-hold
+        // G-limiter (commit 52c2aaa) the command can't overshoot past the
+        // ceiling, so the freeze is both redundant and the cause of "the nose
+        // never quite gets onto the crosshair in a bank and pitch turn".
 
         // --- ROLL: rate-damped PID on the bank error, with FEEDFORWARD --------
         // Pure feedback is painfully slow: the command only grows as the error
