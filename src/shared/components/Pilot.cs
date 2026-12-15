@@ -624,27 +624,23 @@ public partial class Pilot : VehicleComponent
     // build` output) is provable from the log instead of guesswork.
     private bool _gainDumped;
 
-    // Periodic PITCH-VS-TARGET monitor: every 0.25 s of real-time flight, log
-    // the elevation error (aim elevation vs nose elevation), the pitch command,
-    // and the live pitch rate — the in-game counterpart of the probe's pitch
-    // columns. This catches what the headless probe can't: mouse-aim noise,
-    // frame-dt variation, and any live-loop oscillation the fixed-step probe
-    // misses. (Replaced the yaw monitor — the yaw axis is settled.)
-    private float _pitchLogAccum;
-    private ulong _pitchLogStartMs;
-    private bool _pitchLogStarted;
+    // Periodic BANK-VS-TARGET monitor: every 0.25 s of real-time flight, log
+    // the bank demand (the ⊥nose projection target), the actual bank, the bank
+    // error, the roll command, and the live bank rate — the in-game
+    // counterpart of the probe's roll columns. This catches what the headless
+    // probe can't: mouse-aim noise, frame-dt variation, and any live-loop
+    // oscillation the fixed-step probe misses. (Replaced the pitch monitor.)
+    private float _bankLogAccum;
+    private ulong _bankLogStartMs;
+    private bool _bankLogStarted;
 
-    private void LogPitchVsTarget(float pitchErr, float pitchCmd, float pitchRate, float dt)
+    private void LogBankVsTarget(float rollErr, float rollCmd, float bankRate, float dt)
     {
-        if (!_pitchLogStarted) { _pitchLogStarted = true; _pitchLogStartMs = Time.GetTicksMsec(); }
-        _pitchLogAccum += dt;
-        if (_pitchLogAccum < 0.25f) return;
-        _pitchLogAccum = 0f;
-        var fm = (Host as AirplaneRig)?.GetNodeOrNull<FlightModel>("FlightModel");
-        Vector3 nose = fm?.Attitude.X.Normalized() ?? Vector3.Right;
-        float aimElev = Mathf.RadToDeg(Mathf.Asin(Mathf.Clamp(DesiredDirection.Y, -1f, 1f)));
-        float noseElev = Mathf.RadToDeg(Mathf.Asin(Mathf.Clamp(nose.Y, -1f, 1f)));
-        GD.Print($"[PITCH t={(Time.GetTicksMsec() - _pitchLogStartMs) / 1000.0:F2}s] aim={aimElev,7:F1}° nose={noseElev,7:F1}° err={pitchErr,6:F1}° cmd={pitchCmd,6:F1}° rate={pitchRate,6:F1}°/s G={(fm?.LoadFactorG ?? 1f):F2}");
+        if (!_bankLogStarted) { _bankLogStarted = true; _bankLogStartMs = Time.GetTicksMsec(); }
+        _bankLogAccum += dt;
+        if (_bankLogAccum < 0.25f) return;
+        _bankLogAccum = 0f;
+        GD.Print($"[BANK t={(Time.GetTicksMsec() - _bankLogStartMs) / 1000.0:F2}s] demand={DebugBankTargetDeg,7:F1}° actual={DebugBankActualDeg,7:F1}° err={rollErr,6:F1}° cmd={rollCmd,6:F1}° rate={bankRate,6:F1}°/s mode={(TurnModeUsingRoll ? "ROLL" : "YAW")}");
     }
 
     public override void _Process(double delta)
@@ -1289,9 +1285,9 @@ public partial class Pilot : VehicleComponent
         LastRollCmdDeg = rollCmd;
         LastYawCmdDeg = yawCmd;
 
-        // In-game pitch-vs-target monitor (see LogPitchVsTarget): logs the live
-        // elevation error, command, rate, and G every 0.25 s.
-        LogPitchVsTarget(pitchErr, pitchCmd, pitchRate, dt);
+        // In-game bank-vs-target monitor (see LogBankVsTarget): logs the bank
+        // demand, actual bank, error, command, rate, and turn mode every 0.25 s.
+        LogBankVsTarget(rollErr, rollCmd, bankRate, dt);
 
         RouteCommands(rig);
     }
