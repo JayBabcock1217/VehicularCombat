@@ -86,6 +86,12 @@ public partial class Pilot : VehicleComponent
     /// entered: the counter command equals rate / time, so a 20°/s climb is
     /// fully cancelled in ~1 s of continuous counter-deflection.</summary>
     [Export] public float ConeEntryCancelSec { get; set; } = 1f;
+    /// <summary>Minimum counter magnitude (deg of elevator): even a modest
+    /// rate gets a FIRM counter — a 5°/s climb over 1 s only asks for 5°, but a
+    /// firmer push cancels the climb more decisively and keeps the nose from
+    /// creeping past the crosshair. The counter never falls below this while
+    /// active. 0 = no floor (pure rate/time).</summary>
+    [Export] public float ConeEntryCancelMinDeg { get; set; } = 6f;
     /// <summary>G-LOAD LIMIT (g). The ceiling on the load factor the pitch axis
     /// will command: as the measured G approaches the limit, the pitch authority
     /// tapers linearly to zero, so the aircraft can never be pulled past this G
@@ -993,8 +999,15 @@ public partial class Pilot : VehicleComponent
         // when a real rate exists (a zero-rate entry gets no counter).
         if (coneEntryEdge && !gCeiling && Mathf.Abs(pitchRate) > 1e-2f)
         {
-            float cancelCmd = -Mathf.Sign(pitchRate) * Mathf.Abs(pitchRate) / Mathf.Max(ConeEntryCancelSec, 0.05f);
-            _coneEntryCancelCmd = Mathf.Clamp(cancelCmd, -pitchLimit, pitchLimit);
+            float cancelCmd = -Mathf.Sign(pitchRate) * Mathf.Max(Mathf.Abs(pitchRate) / Mathf.Max(ConeEntryCancelSec, 0.05f), ConeEntryCancelMinDeg);
+            // CLAMP TO THE FULL COMMAND RANGE, NOT pitchLimit: the counter is a
+            // PUSH (nose-down), not a pull, so the 9g pull ceiling must not
+            // limit it. In an aggressive turn the pitch rate is 20–30°/s, so
+            // rate/time wants 20–30° of elevator — clamped to the 8° pull limit
+            // only 8° is applied and most of the climb is left un-cancelled
+            // ("isn't strong enough most of the time"). The full range
+            // (MaxCommandDeg) lets the counter actually bleed the rate.
+            _coneEntryCancelCmd = Mathf.Clamp(cancelCmd, -MaxCommandDeg, MaxCommandDeg);
             _coneEntryCancelUntil = Time.GetTicksMsec() / 1000.0 + ConeEntryCancelSec;
         }
         bool cancelActive = _coneEntryCancelUntil > 0.0
