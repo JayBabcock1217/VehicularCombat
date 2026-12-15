@@ -99,6 +99,14 @@ public partial class Pilot : VehicleComponent
     /// Default 9.</summary>
     [Export] public float MaxLoadFactorG { get; set; } = 9f;
 
+    /// <summary>Floor of the G-ceiling command taper (fraction of full
+    /// authority). At G ≥ <see cref="MaxLoadFactorG"/> the elevator command
+    /// holds at this fraction of the live PID output instead of collapsing to
+    /// zero — a zeroed command drops the nose (error grows, full pull returns,
+    /// the relaxation cycle reborn). 0.4 = hold 40% of the achieved pull at
+    /// the ceiling. 1 = no ceiling scaling at all (legacy behavior).</summary>
+    [Export] public float CeilingHoldAuth { get; set; } = 0.4f;
+
     /// <summary>G-band width (g) — legacy (unused by the current integral-
     /// steering limiter). Kept for inspector compatibility.</summary>
     [Export] public float GLimitBandG { get; set; } = 3f;
@@ -903,7 +911,16 @@ public partial class Pilot : VehicleComponent
         // live pitch rate, the pitch rate must be cancelled FIRST (before the
         // wings-level pitch law takes over) — the edge is detected here, the
         // counter is applied below.
-        bool coneEntryEdge = wasRoll && !TurnModeUsingRoll && CancelPitchRateOnConeEntry;
+        // RETRIGGER GUARD: during an aggressive bank+pitch turn the lateral
+        // error swings through the cone boundary REPEATEDLY — each flip would
+        // re-trigger a fresh counter window that fights the pitch law (the
+        // "pitch oscillation at the start of a bank and pitch turn"). The
+        // counter fires ONCE per turn: not while a counter is still active, and
+        // not while the rate is still being bled off. A new counter only arms
+        // after the previous one has fully expired AND the rate has settled.
+        bool counterBusy = _coneEntryCancelUntil > 0.0
+            && Time.GetTicksMsec() / 1000.0 < _coneEntryCancelUntil;
+        bool coneEntryEdge = wasRoll && !TurnModeUsingRoll && CancelPitchRateOnConeEntry && !counterBusy;
 
         // --- Bank targets -----------------------------------------------------
         // Flat mode: ZERO (the wings hold level with the horizon while pitch +
@@ -961,7 +978,31 @@ public partial class Pilot : VehicleComponent
         // and nothing is eased back. (The old fixed-rate bleed actively
         // reduced the elevator BELOW the achieved pull at 9g — "the pilot
         // eases off too early, reaches the target too slowly".)
-        bool gCeiling = MaxLoadFactorG > 0f && fm.LoadFactorG >= MaxLoadFactorG;
+        // SMOOTH G-CEILING TAPER (replaces the hard binary gCeiling flip). The
+        // binary ceiling made the command SNAP between "hold the ceiling angle"
+        // and "live PID" every time the measured G flickered across the limit
+        // (measured in-flight: cmd oscillated 10.6° → 0° → −3.6° → 32.6° in sync
+        // with G crossing 9g — the switching WAS the pitch oscillation). The
+        // taper is continuous: authority falls smoothly from 1 to
+        // CeilingHoldAuth as G sweeps from (limit − band) to (limit + band),
+        // so there is no discrete event to snap on. The FLOOR MATTERS: at G ≥
+        // limit the command must HOLD the ceiling angle (what achieved 9g),
+        // never collapse to 0 — a zeroed command drops the nose, the error
+        // grows, and the full pull returns: the relaxation cycle reborn. The
+        // integral still FREEZES once past the limit (no further pull stored),
+        // but the command itself glides to its held value.
+        float gMeasured = fm.LoadFactorGLimiter;
+        float gLimit = MaxLoadFactorG;
+        float gTaperBand = 0.75f; // g of overlap around the ceiling
+        float gCeilingTaper = 1f;
+        if (gLimit > 0f)
+        {
+            float raw = Mathf.Clamp((gLimit + gTaperBand - gMeasured) / (2f * gTaperBand), 0f, 1f);
+            gCeilingTaper = Mathf.Max(raw, CeilingHoldAuth);
+        }
+        // Hard ceiling flag kept ONLY for the integral freeze + cone-entry
+        // cancel suppression (both are state holds, not command switches).
+        bool gCeiling = gLimit > 0f && gMeasured >= gLimit;
         float pitchLimit = MaxPitchCommandDeg > 0f ? MaxPitchCommandDeg : MaxCommandDeg;
         // BANK GATE + G-LIMITER — BOTH applied as smooth ramps. The PID runs
         // with a DUMMY lastCmd (so its internal rate limiter is a no-op and it
@@ -975,12 +1016,9 @@ public partial class Pilot : VehicleComponent
         float rawCmd = RateDampedPi(ref _pitchInt, ref dummyLast,
             pitchErr, pitchRate, dt, PitchKp, PitchKi, PitchKd,
             pitchLimit, 0f); // no internal rate limit
-        // G-CEILING INTEGRAL HOLD: at the ceiling, restore the integral to its
-        // pre-step value so the elevator angle HOLDS what achieved the ceiling —
-        // no further pull, no easing back. Restoring (not subtracting the
-        // raw error) is safe even when the PID's conditional integration
-        // declined to accumulate this step (saturated, error not relieving):
-        // subtracting `pitchErr * dt` there would over-cancel and drain it.
+        // G-CEILING INTEGRAL FREEZE: past the limit, restore the integral to its
+        // pre-step value so no FURTHER pull is stored. (The command itself is
+        // tapered continuously below — the freeze only stops wind-up.)
         if (gCeiling) _pitchInt = intBefore;
         // Command breakdown (for the "eases off too early" diagnosis): which
         // PID term is moving while the command decays toward the target.
@@ -988,7 +1026,10 @@ public partial class Pilot : VehicleComponent
         DebugPitchCmdI = PitchKi * _pitchInt;
         DebugPitchCmdD = -PitchKd * pitchRate;
         rawCmd = Mathf.Clamp(rawCmd, -pitchLimit, pitchLimit);
-        float gatedTarget = rawCmd * pitchAuth;
+        // SMOOTH TAPER: the G ceiling scales the command continuously (no snap,
+        // floored at CeilingHoldAuth), and the bank gate softens it. Both
+        // multiply the same PID output, so the command is one continuous glide.
+        float gatedTarget = rawCmd * pitchAuth * gCeilingTaper;
         // CONE-ENTRY PITCH-RATE CANCELLATION: on the ROLL→YAW edge the pilot
         // first bleeds off the live pitch rate — a stored-up climb that would
         // otherwise carry the nose past the crosshair once the wings go level.
@@ -1014,20 +1055,7 @@ public partial class Pilot : VehicleComponent
             && Time.GetTicksMsec() / 1000.0 < _coneEntryCancelUntil
             && Mathf.Abs(pitchRate) > 1e-2f; // still bleeding, rate alive
         float pitchCmd;
-        if (gCeiling && !float.IsNaN(_pitchLastCmd))
-        {
-            // G-CEILING COMMAND HOLD: at the ceiling the command KEEPS THE SAME
-            // ANGLE that achieved the ceiling — it is not merely "no further
-            // pull added". Freezing only the integral was not enough: the P and
-            // D terms still COLLAPSED as the error shrank and the rate ran
-            // (measured in-game: cmd decayed 7.7 -> 0.6 deg while err stayed
-            // 6.8 deg and the nose never reached the aim). Holding the last
-            // command is the milestone law: "at 9g KEEP THE SAME ELEVATOR
-            // ANGLE, never cut pull". The hold releases the moment G drops
-            // below the ceiling, so the PID resumes normal control.
-            pitchCmd = _pitchLastCmd;
-        }
-        else if (cancelActive)
+        if (cancelActive)
         {
             // CONE-ENTRY COUNTER: applied at FULL magnitude the instant it
             // fires (it is the command that bleeds the rate — ramping it in
