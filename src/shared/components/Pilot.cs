@@ -163,6 +163,19 @@ public partial class Pilot : VehicleComponent
     /// cut (no yaw in banked turns).</summary>
     [Export] public float YawBankTurnMinAuth { get; set; } = 0.3f;
 
+    /// <summary>BANK HOLD while converging: once the bank has converged on the
+    /// demanded bank (error inside the tolerance band), the demand is FROZEN at
+    /// the ACHIEVED bank instead of tracking the live ⊥nose projection. During
+    /// a bank+pitch turn the projection of a fixed crosshair SHRINKS as the
+    /// nose converges on it (its magnitude falls with cos(nose↔aim)), so the
+    /// demand's angle collapses toward 0 — the target falls away and the bank
+    /// unwinds ("the bank drains", measured: demand 80° → 13° while actual
+    /// unwound 82° → 47°). Freezing at the achieved bank holds the turn until
+    /// the aim is genuinely reached. Unlike the OLD in-cone latch (which froze
+    /// at 0 = LEVEL and wings-levelled the aircraft), this freezes at the bank
+    /// the aircraft is actually holding. 0 = off (live projection).</summary>
+    [Export] public float BankHoldToleranceDeg { get; set; } = 5f;
+
     /// <summary>Gain-scheduling reference speed (m/s): the speed the yaw gains
     /// were tuned at. The gains are scaled by (vRef/v)² so the LOOP gain stays
     /// constant across the speed envelope — otherwise the aero moment (~v²)
@@ -543,6 +556,12 @@ public partial class Pilot : VehicleComponent
     // command. Wrap-safe differencing (the target spans ±180°).
     private float _prevRollTarget = float.NaN;
 
+    // Bank-hold latch (see BankHoldToleranceDeg): once the bank converges on
+    // the demanded bank, the demand is frozen at the ACHIEVED bank so the
+    // collapsing ⊥nose projection can't drag the target down during the
+    // convergence. NaN = not latched. ResetPid clears it.
+    private float _bankHoldLatched = float.NaN;
+
     // Bank-demand latch: once the bank has converged on the demanded bank,
     // the demand is FROZEN so attitude changes (pitching, roll oscillation,
     // bank unwinding) can't feed back into it. Without the latch, the ⊥nose
@@ -611,6 +630,7 @@ public partial class Pilot : VehicleComponent
         _coneEntryCancelUntil = 0.0;
         _coneEntryCancelCmd = 0f;
         _prevRollTarget = float.NaN;
+        _bankHoldLatched = float.NaN;
         TurnModeUsingRoll = false;
     }
 
@@ -964,6 +984,42 @@ public partial class Pilot : VehicleComponent
         float rollDemand = !float.IsNaN(_forcedBankTarget)
             ? _forcedBankTarget
             : bankDemandDeg;
+        // BANK HOLD LATCH: once the bank has converged on the demanded bank
+        // (error inside the tolerance band), FREEZE the demand at the ACHIEVED
+        // bank so the collapsing ⊥nose projection can't drag the target down
+        // during the convergence (the "bank drains" unwinding). The latch
+        // releases when the live demand moves away from the held bank by more
+        // than the tolerance (a deliberate new bank demand), so a genuine
+        // change of intent still tracks. Unlike the OLD in-cone latch (which
+        // froze at 0 = LEVEL and wings-levelled the aircraft), this freezes at
+        // the bank the aircraft is actually holding.
+        if (BankHoldToleranceDeg > 0f && !float.IsNaN(_forcedBankTarget))
+        {
+            // forced target wins; drop any latch
+            _bankHoldLatched = float.NaN;
+        }
+        else if (BankHoldToleranceDeg > 0f)
+        {
+            float heldErr = rollDemand - bankActual;
+            heldErr = Mathf.PosMod(heldErr + 180f, 360f) - 180f;
+            if (float.IsNaN(_bankHoldLatched))
+            {
+                // Not latched: latch once the bank converges on the demand.
+                if (Mathf.Abs(heldErr) <= BankHoldToleranceDeg)
+                    _bankHoldLatched = bankActual;
+            }
+            else
+            {
+                // Latched: release if the live demand moves away from the held
+                // bank by more than the tolerance (a deliberate new demand).
+                float drift = rollDemand - _bankHoldLatched;
+                drift = Mathf.PosMod(drift + 180f, 360f) - 180f;
+                if (Mathf.Abs(drift) > BankHoldToleranceDeg)
+                    _bankHoldLatched = float.NaN;
+                else
+                    rollDemand = _bankHoldLatched; // hold the achieved bank
+            }
+        }
         float rollTarget = !float.IsNaN(_forcedBankTarget)
             ? Mathf.Clamp(_forcedBankTarget, -MaxBankDeg, MaxBankDeg)
             : (TurnModeUsingRoll ? Mathf.Clamp(rollDemand, -MaxBankDeg, MaxBankDeg) : 0f);
