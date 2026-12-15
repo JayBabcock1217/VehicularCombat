@@ -152,6 +152,17 @@ public partial class Pilot : VehicleComponent
     /// <summary>Yaw derivative gain — damps the live yaw rate.</summary>
     [Export] public float YawKd { get; set; } = 0.3f;
 
+    /// <summary>Minimum yaw authority (0–1) DURING a banked turn: past the bank
+    /// gate the rudder is normally cut to 0 (the heading changes via lift
+    /// vectoring), which leaves the residual lateral error un-trimmed — the
+    /// pilot "undershoots the target" in a bank+pitch turn because no rudder is
+    /// applied to close it. This floors the authority at a small value so the
+    /// rudder keeps a TRIM contribution through the turn. The rate feedback
+    /// (yawRate * yawAuth) still scales with it, so the anti-wobble mechanism
+    /// is preserved — the floor only adds trim, not stiffness. 0 = legacy hard
+    /// cut (no yaw in banked turns).</summary>
+    [Export] public float YawBankTurnMinAuth { get; set; } = 0.3f;
+
     /// <summary>Gain-scheduling reference speed (m/s): the speed the yaw gains
     /// were tuned at. The gains are scaled by (vRef/v)² so the LOOP gain stays
     /// constant across the speed envelope — otherwise the aero moment (~v²)
@@ -1221,7 +1232,14 @@ public partial class Pilot : VehicleComponent
         // P/I/D or anti-windup change fixes it). Past the gate the heading
         // changes via LIFT VECTORING anyway, so cutting the rudder entirely
         // removes the coupling path instead of fading through it.
-        if (bankMag > gateCutoff + YawBankFadeDeg * 0.5f) yawAuth = 0f;
+        // BANK-TURN TRIM FLOOR: the hard cut leaves the residual lateral error
+        // un-trimmed in a bank+pitch turn ("undershoots the target"). Floor the
+        // authority at YawBankTurnMinAuth so the rudder keeps a TRIM
+        // contribution through the turn. The rate feedback (yawRate * yawAuth)
+        // still scales with the floored authority, so the anti-wobble mechanism
+        // is preserved — the floor adds trim, not stiffness. 0 = legacy hard cut.
+        if (bankMag > gateCutoff + YawBankFadeDeg * 0.5f)
+            yawAuth = Mathf.Max(yawAuth, YawBankTurnMinAuth);
         float yawErr = yawOffsetDeg * yawAuth;
 
         // BANK-GATE ANTI-WINDUP: during a bank turn the bank oscillates, and as
