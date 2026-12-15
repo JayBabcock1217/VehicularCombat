@@ -405,7 +405,7 @@ mesh = SubResource("SphereMesh_pti37")
 [node name="Pilot" type="Node3D" parent="." index="8" unique_id=1463220739]
 script = ExtResource("8_vmp28")
 PitchKp = 1.2
-PitchKi = 0.35
+PitchKi = 1.0
 RollKp = 0.072000004
 RollKi = 0.0
 RollKd = 0.14

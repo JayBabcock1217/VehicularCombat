@@ -90,7 +90,7 @@ public partial class CommandProbe : Node
             float headingDeg = Mathf.RadToDeg(Mathf.Atan2(-nose.Z, nose.X));
             float rollErr = _pilot.DebugBankTargetDeg - _pilot.DebugBankActualDeg;
             float yawRate = Mathf.RadToDeg(_fm.AngularVelocity.Y);
-            GD.Print($"[PROBE {phase} t={_t:F2}s] bank={_pilot.DebugBankActualDeg,7:F1}° tgt={_pilot.DebugBankTargetDeg,7:F1}° err={rollErr,6:F1}° demand={_pilot.DebugBankDemandDeg,7:F1}° mode={(_pilot.DebugTurnModeWeight > 0.5f ? "ROLL" : "YAW")} rCmd={_pilot.LastRollCmdDeg,6:F1}° bRate={_pilot.DebugBankRateDegPerSec,7:F1}°/s | noseElev={noseElev,6:F1}° noseHdg={headingDeg,6:F1}° yawErr={_pilot.DebugYawOffsetDeg,6:F1}° pCmd={_pilot.LastPitchCmdDeg,6:F1}° pRate={_pilot.DebugPitchRateDegPerSec,7:F1}°/s yCmd={_pilot.LastYawCmdDeg,6:F1}° yRate={yawRate,6:F1}°/s G={_fm.LoadFactorG:F2} spd={_fm.Velocity.Length():F0}");
+            GD.Print($"[PROBE {phase} t={_t:F2}s] bank={_pilot.DebugBankActualDeg,7:F1}° tgt={_pilot.DebugBankTargetDeg,7:F1}° err={rollErr,6:F1}° demand={_pilot.DebugBankDemandDeg,7:F1}° mode={(_pilot.DebugTurnModeWeight > 0.5f ? "ROLL" : "YAW")} rCmd={_pilot.LastRollCmdDeg,6:F1}° bRate={_pilot.DebugBankRateDegPerSec,7:F1}°/s | noseElev={noseElev,6:F1}° noseHdg={headingDeg,6:F1}° yawErr={_pilot.DebugYawOffsetDeg,6:F1}° pCmd={_pilot.LastPitchCmdDeg,6:F1}° pInt={_pilot.DebugPitchIntegral,6:F1} pP={_pilot.DebugPitchCmdP,5:F1} pI={_pilot.DebugPitchCmdI,5:F1} pD={_pilot.DebugPitchCmdD,5:F1} pRate={_pilot.DebugPitchRateDegPerSec,7:F1}°/s yCmd={_pilot.LastYawCmdDeg,6:F1}° yRate={yawRate,6:F1}°/s G={_fm.LoadFactorG:F2} spd={_fm.Velocity.Length():F0}");
         }
     }
 

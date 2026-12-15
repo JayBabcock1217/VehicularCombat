@@ -55,7 +55,7 @@ public partial class Pilot : VehicleComponent
     [Export] public float PitchKi { get; set; } = 0.15f;
     /// <summary>Pitch derivative gain — acts on the LIVE pitch rate (no noisy
     /// error differentiation), damping the pitch double-integrator.</summary>
-    [Export] public float PitchKd { get; set; } = 0.5f;
+    [Export] public float PitchKd { get; set; } = 0.2f;
 
     /// <summary>G-LOAD LIMIT (g). The ceiling on the load factor the pitch axis
     /// will command: as the measured G approaches the limit, the pitch authority
@@ -74,7 +74,7 @@ public partial class Pilot : VehicleComponent
     /// / eases off instead of adding further pull. The command is NEVER
     /// switched or cut — it glides, because only the integral moves. 0 = no
     /// bleed (the ceiling is then enforced only by the command clamp).</summary>
-    [Export] public float GLimitBleedDegPerSec { get; set; } = 20f;
+    [Export] public float GLimitBleedDegPerSec { get; set; } = 0f;
 
     [ExportGroup("Roll PID (deg aileron / deg error, Kd per deg/s rate)")]
     /// <summary>Roll proportional gain (deg of aileron per deg of bank error).</summary>
@@ -302,6 +302,13 @@ public partial class Pilot : VehicleComponent
     public float DebugRollOffsetDeg { get; private set; }
     public float DebugYawOffsetDeg { get; private set; }
     public float DebugPitchOffsetDeg { get; private set; }
+    /// <summary>Debug: live pitch integral state (deg·s) — shows whether the
+    /// anti-windup back-off is draining the elevator during a sustained pull.
+    /// </summary>
+    public float DebugPitchIntegral => _pitchInt;
+    /// <summary>Debug: pitch command breakdown — kp·err, ki·integral, −kd·rate,
+    /// so we can SEE which term decays when the command "eases off".</summary>
+    public float DebugPitchCmdP, DebugPitchCmdI, DebugPitchCmdD;
 
     // --- Roll-geometry diagnostics (set each ControlStep) ----------------------
     // The crosshair (aim) vector in WORLD space, the aircraft's UP vector in
@@ -891,29 +898,18 @@ public partial class Pilot : VehicleComponent
             pitchAuth = Mathf.Max(0.4f, 1f - Mathf.Clamp(bankGateErr / RollGateToleranceDeg, 0f, 0.6f));
         }
         float pitchErr = pitchOffsetDeg;
-        // G-LOAD CEILING — INTEGRAL STEERING (no command switching). The
+        // G-LOAD CEILING — INTEGRAL HOLD (no command switching, no easing). The
         // elevator command is ALWAYS the one continuous PID output — nothing
         // ever cuts it, latches it, or scales it, so there is no switching
         // transient (the "elevator resetting over and over" came from the
         // command snapping between a latched value and the live PID value
-        // every time G crossed the ceiling). Instead the integral is steered:
-        //   * below the band (G < Max − Band): integrate normally,
-        //   * at/above the ceiling (G ≥ Max): bleed the integral back at a
-        //     fixed rate, so the elevator angle HOLDS / eases off — no FURTHER
-        //     pull is added, and what pull exists is kept.
-        // The command glides between the two because the integral moves
-        // smoothly through the transition.
-        float gBias = 0f;
-        if (MaxLoadFactorG > 0f)
-        {
-            float g = fm.LoadFactorG;
-            if (g >= MaxLoadFactorG)
-            {
-                // At the ceiling: unwind the integral at a fixed rate (deg/s of
-                // elevator), opposing the pull direction.
-                gBias = -GLimitBleedDegPerSec * Mathf.Sign(pitchErr) * dt;
-            }
-        }
+        // every time G crossed the ceiling). At the ceiling the integral is
+        // FROZEN: this step's accumulation is cancelled, so the elevator angle
+        // HOLDS exactly what achieved the ceiling — no FURTHER pull is added,
+        // and nothing is eased back. (The old fixed-rate bleed actively
+        // reduced the elevator BELOW the achieved pull at 9g — "the pilot
+        // eases off too early, reaches the target too slowly".)
+        bool gCeiling = MaxLoadFactorG > 0f && fm.LoadFactorG >= MaxLoadFactorG;
         float pitchLimit = MaxPitchCommandDeg > 0f ? MaxPitchCommandDeg : MaxCommandDeg;
         // BANK GATE + G-LIMITER — BOTH applied as smooth ramps. The PID runs
         // with a DUMMY lastCmd (so its internal rate limiter is a no-op and it
@@ -923,10 +919,22 @@ public partial class Pilot : VehicleComponent
         // AFTER the PID's internal limiter snapped the command 0 ↔ full — the
         // "elevator resetting over and over.")
         float dummyLast = float.NaN;
+        float intBefore = _pitchInt;
         float rawCmd = RateDampedPi(ref _pitchInt, ref dummyLast,
             pitchErr, pitchRate, dt, PitchKp, PitchKi, PitchKd,
             pitchLimit, 0f); // no internal rate limit
-        rawCmd += gBias;
+        // G-CEILING INTEGRAL HOLD: at the ceiling, restore the integral to its
+        // pre-step value so the elevator angle HOLDS what achieved the ceiling —
+        // no further pull, no easing back. Restoring (not subtracting the
+        // raw error) is safe even when the PID's conditional integration
+        // declined to accumulate this step (saturated, error not relieving):
+        // subtracting `pitchErr * dt` there would over-cancel and drain it.
+        if (gCeiling) _pitchInt = intBefore;
+        // Command breakdown (for the "eases off too early" diagnosis): which
+        // PID term is moving while the command decays toward the target.
+        DebugPitchCmdP = PitchKp * pitchErr;
+        DebugPitchCmdI = PitchKi * _pitchInt;
+        DebugPitchCmdD = -PitchKd * pitchRate;
         rawCmd = Mathf.Clamp(rawCmd, -pitchLimit, pitchLimit);
         float gatedTarget = rawCmd * pitchAuth;
         float pitchCmd = gatedTarget;
@@ -935,8 +943,11 @@ public partial class Pilot : VehicleComponent
         _pitchLastCmd = pitchCmd;
         // BANK GATE — freeze: the integral must not wind up against the gate,
         // or the instant the bank reaches target the wound-up integral slams
-        // the elevator ("pitches absurdly hard").
-        if (pitchAuth < 0.99f) _pitchInt -= pitchErr * dt;
+        // the elevator ("pitches absurdly hard"). The G-ceiling hold is NOT
+        // undone here: at the ceiling the integral must stay frozen even if the
+        // bank gate is also partially closed, or the elevator eases off below
+        // the pull that achieved 9g ("reaches the target too slowly").
+        if (pitchAuth < 0.99f && !gCeiling) _pitchInt -= pitchErr * dt;
 
         // --- ROLL: rate-damped PID on the bank error, with FEEDFORWARD --------
         // Pure feedback is painfully slow: the command only grows as the error
