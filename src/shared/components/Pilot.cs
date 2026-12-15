@@ -939,9 +939,26 @@ public partial class Pilot : VehicleComponent
         DebugPitchCmdD = -PitchKd * pitchRate;
         rawCmd = Mathf.Clamp(rawCmd, -pitchLimit, pitchLimit);
         float gatedTarget = rawCmd * pitchAuth;
-        float pitchCmd = gatedTarget;
-        if (!float.IsNaN(_pitchLastCmd))
-            pitchCmd = Mathf.MoveToward(_pitchLastCmd, gatedTarget, CommandRateDegPerSec * dt);
+        float pitchCmd;
+        if (gCeiling && !float.IsNaN(_pitchLastCmd))
+        {
+            // G-CEILING COMMAND HOLD: at the ceiling the command KEEPS THE SAME
+            // ANGLE that achieved the ceiling — it is not merely "no further
+            // pull added". Freezing only the integral was not enough: the P and
+            // D terms still COLLAPSED as the error shrank and the rate ran
+            // (measured in-game: cmd decayed 7.7 -> 0.6 deg while err stayed
+            // 6.8 deg and the nose never reached the aim). Holding the last
+            // command is the milestone law: "at 9g KEEP THE SAME ELEVATOR
+            // ANGLE, never cut pull". The hold releases the moment G drops
+            // below the ceiling, so the PID resumes normal control.
+            pitchCmd = _pitchLastCmd;
+        }
+        else
+        {
+            pitchCmd = gatedTarget;
+            if (!float.IsNaN(_pitchLastCmd))
+                pitchCmd = Mathf.MoveToward(_pitchLastCmd, gatedTarget, CommandRateDegPerSec * dt);
+        }
         _pitchLastCmd = pitchCmd;
         // BANK GATE — freeze: the integral must not wind up against the gate,
         // or the instant the bank reaches target the wound-up integral slams
