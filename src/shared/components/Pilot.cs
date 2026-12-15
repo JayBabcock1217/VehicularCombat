@@ -134,19 +134,6 @@ public partial class Pilot : VehicleComponent
     /// the feedback near the target. 0 = pure feedback (old behavior).</summary>
     [Export] public float RollFeedforwardDegPerErr { get; set; } = 0.3f;
 
-    /// <summary>Roll BANK HOLD (deg of aileron per deg of bank error): a
-    /// continuous holding authority that keeps the wings AT the bank target
-    /// while the aircraft pitches through the turn. Without it the bank sags
-    /// off target during the pitch (the "roll is slightly underneath" lag) —
-    /// the P term alone only commands aileron while the error exists, and the
-    /// FF cap (5× the P term) decays with the error, so near the target the
-    /// roll axis has almost no authority left to hold the bank against the
-    /// pitch-coupling moments. The hold adds a steady aileron proportional to
-    /// the error that does NOT decay with the FF cap, so the wings stay over
-    /// through the whole pitch. Applied in BOTH modes (in-cone flat flight
-    /// holds 0 bank; banked flight holds the demanded bank). 0 = off.</summary>
-    [Export] public float RollBankHoldPerErr { get; set; } = 0.15f;
-
     [ExportGroup("Yaw PID (deg rudder / deg error, Kd per deg/s rate)")]
     /// <summary>Yaw proportional gain (deg of rudder per deg of heading error).</summary>
     [Export] public float YawKp { get; set; } = 0.6f;
@@ -1159,16 +1146,7 @@ public partial class Pilot : VehicleComponent
         float rollPid = RateDampedPi(ref _rollInt, ref dummyRollLast,
             rollErr, bankRate, dt, RollKp, RollKi, RollKd,
             MaxCommandDeg, 0f); // no internal rate limit
-        // BANK HOLD: a steady aileron proportional to the bank error that does
-        // NOT decay with the FF cap — it keeps the wings AT the bank target
-        // while the aircraft pitches through the turn (otherwise the bank sags
-        // off target during the pitch: the "roll is slightly underneath" lag).
-        // It applies in BOTH modes: in-cone flat flight holds 0 bank (the hold
-        // term is 0 when the target is 0), banked flight holds the demanded
-        // bank. Sign follows the wrap-safe error so it always pushes TOWARD the
-        // target, never away.
-        float rollHold = RollBankHoldPerErr * rollErr;
-        float rollTargetCmd = rollPid + rollFf + rollHold;
+        float rollTargetCmd = rollPid + rollFf;
         rollTargetCmd = Mathf.Clamp(rollTargetCmd, -MaxCommandDeg, MaxCommandDeg);
         float rollCmd = rollTargetCmd;
         if (!float.IsNaN(_rollLastCmd))
