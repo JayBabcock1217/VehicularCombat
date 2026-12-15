@@ -134,6 +134,16 @@ public partial class Pilot : VehicleComponent
     /// the feedback near the target. 0 = pure feedback (old behavior).</summary>
     [Export] public float RollFeedforwardDegPerErr { get; set; } = 0.3f;
 
+    /// <summary>Roll TARGET-RATE FEEDFORWARD (deg of aileron per deg/s of bank
+    /// target motion): while the nose pitches, the ⊥nose projection of a fixed
+    /// crosshair SWEEPS — the bank target moves at a rate, and a pure-feedback
+    /// roll axis always LAGS a moving target (the "roll is slightly underneath"
+    /// sag during a bank+pitch turn). This term commands aileron proportional
+    /// to the target's own rate, so the roll command LEADS the target instead
+    /// of chasing it. It is a LEAD, not a stiffness: it adds no P-loop gain, so
+    /// it can't ring the way a constant hold term did. 0 = off.</summary>
+    [Export] public float RollTargetRateFf { get; set; } = 0.25f;
+
     [ExportGroup("Yaw PID (deg rudder / deg error, Kd per deg/s rate)")]
     /// <summary>Yaw proportional gain (deg of rudder per deg of heading error).</summary>
     [Export] public float YawKp { get; set; } = 0.6f;
@@ -517,6 +527,11 @@ public partial class Pilot : VehicleComponent
     private double _coneEntryCancelUntil = 0.0;
     private float _coneEntryCancelCmd = 0f;
 
+    // Previous bank target (deg) for the target-rate feedforward: the rate of
+    // the target's motion is (target − prevTarget)/dt, used to LEAD the roll
+    // command. Wrap-safe differencing (the target spans ±180°).
+    private float _prevRollTarget = float.NaN;
+
     // Bank-demand latch: once the bank has converged on the demanded bank,
     // the demand is FROZEN so attitude changes (pitching, roll oscillation,
     // bank unwinding) can't feed back into it. Without the latch, the ⊥nose
@@ -584,6 +599,7 @@ public partial class Pilot : VehicleComponent
         _pitchLastCmd = _rollLastCmd = _yawLastCmd = float.NaN;
         _coneEntryCancelUntil = 0.0;
         _coneEntryCancelCmd = 0f;
+        _prevRollTarget = float.NaN;
         TurnModeUsingRoll = false;
     }
 
@@ -1146,7 +1162,27 @@ public partial class Pilot : VehicleComponent
         float rollPid = RateDampedPi(ref _rollInt, ref dummyRollLast,
             rollErr, bankRate, dt, RollKp, RollKi, RollKd,
             MaxCommandDeg, 0f); // no internal rate limit
-        float rollTargetCmd = rollPid + rollFf;
+        // TARGET-RATE FEEDFORWARD: while the nose pitches, the ⊥nose projection
+        // of a fixed crosshair SWEEPS — the bank target moves at a rate, and a
+        // pure-feedback roll axis always LAGS a moving target (the "roll is
+        // slightly underneath" sag during a bank+pitch turn). This term
+        // commands aileron proportional to the target's own rate, so the roll
+        // command LEADS the target instead of chasing it. It is a LEAD, not a
+        // stiffness: it adds no P-loop gain, so it can't ring the way a
+        // constant hold term did. Wrap-safe differencing (the target spans
+        // ±180°); the rate is clamped to a sane band so a degenerate projection
+        // (target snapping ±180°) can't spike the command.
+        float rollRateFf = 0f;
+        if (RollTargetRateFf > 1e-3f && !float.IsNaN(_prevRollTarget))
+        {
+            float dTarget = rollTarget - _prevRollTarget;
+            dTarget = Mathf.PosMod(dTarget + 180f, 360f) - 180f; // wrap-safe
+            float targetRate = dTarget / Mathf.Max(dt, 1e-4f);
+            targetRate = Mathf.Clamp(targetRate, -120f, 120f); // deg/s sanity band
+            rollRateFf = RollTargetRateFf * targetRate;
+        }
+        _prevRollTarget = rollTarget;
+        float rollTargetCmd = rollPid + rollFf + rollRateFf;
         rollTargetCmd = Mathf.Clamp(rollTargetCmd, -MaxCommandDeg, MaxCommandDeg);
         float rollCmd = rollTargetCmd;
         if (!float.IsNaN(_rollLastCmd))
