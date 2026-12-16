@@ -214,6 +214,13 @@ public partial class Pilot : VehicleComponent
     /// is preserved — the floor only adds trim, not stiffness. 0 = legacy hard
     /// cut (no yaw in banked turns).</summary>
     [Export] public float YawBankTurnMinAuth { get; set; } = 0.5f;
+    /// <summary>Rate-feedback boost at the trim floor (0-1): during a bank
+    /// turn (authority at the floor) the rate feedback is boosted partway from
+    /// the floor value toward full strength. 0 = milestone behavior (scaled by
+    /// authority, half damping at the floor — the cycle survives); 1 = full
+    /// strength (doubles the gain — oscillates). The middle is the tuned
+    /// answer: enough damping to kill the cycle, not enough to ring.</summary>
+    [Export] public float YawRateFbFloorBoost { get; set; } = 0.5f;
 
     /// <summary>Gain-scheduling reference speed (m/s): the speed the yaw gains
     /// were tuned at. The gains are scaled by (vRef/v)² so the LOOP gain stays
@@ -1422,19 +1429,20 @@ public partial class Pilot : VehicleComponent
         // only trim authority against the fin's weathercock moment — scaling it
         // fully starved the steady-state reach at high speed.
         float schedKi = sched + (1f - sched) * YawIntegralScheduleKeep;
-        // RATE FEEDBACK AT FULL STRENGTH: the rate term (yawRate * yawAuth) was
-        // scaled by the SAME authority as the error term, so during a bank turn
-        // (auth floored at YawBankTurnMinAuth = 0.5) the anti-cycle damping was
-        // HALVED exactly when the plant yaw limit cycle was worst — the log
-        // showed the rate swinging -55 -> +42 -> -30 deg/s with the error
-        // barely moving (the cycle survived at half damping). The floor should
-        // govern only the ERROR term (trim authority); the rate feedback is the
-        // ANTI-CYCLE mechanism and must stay at full strength through the turn.
-        float yawRateFb = Mathf.Abs(yawAuth) >= YawBankTurnMinAuth - 1e-3f
-            ? yawRate // floored (bank turn): full-strength rate damping
-            : yawRate * yawAuth; // open gate: scaled as before
+        // RATE FEEDBACK — PARTIAL BOOST AT THE FLOOR: the milestone's scaled
+        // feedback (yawRate * yawAuth) gave only HALF damping at the trim
+        // floor (YawBankTurnMinAuth = 0.5), which let the plant yaw cycle
+        // survive (rate swinging +/-50 deg/s). The "full-strength" experiment
+        // DOUBLED the gain and induced an oscillation instead (rate flipping
+        // +/-30 deg/s). The right answer is BETWEEN: when the authority is at
+        // the floor, the rate feedback is boosted partway (YawRateFbFloorBoost)
+        // — enough damping to kill the cycle, not enough gain to ring. 0 =
+        // milestone behavior (scaled); 1 = full strength (oscillates).
+        float rateFbScale = yawAuth;
+        if (Mathf.Abs(yawAuth) >= YawBankTurnMinAuth - 1e-3f)
+            rateFbScale = Mathf.Lerp(YawBankTurnMinAuth, 1f, YawRateFbFloorBoost);
         float yawCmd = RateDampedPi(ref _yawInt, ref _yawLastCmd,
-            yawErr, yawRateFb, dt, YawKp * sched, YawKi * schedKi, YawKd * sched,
+            yawErr, yawRate * rateFbScale, dt, YawKp * sched, YawKi * schedKi, YawKd * sched,
             MaxCommandDeg, CommandRateDegPerSec);
         // CONE-ENTRY YAW-RATE COUNTER: while the window is active and the yaw
         // rate is alive, the counter REPLACES the yaw command (the nose stops
