@@ -677,7 +677,7 @@ public partial class Pilot : VehicleComponent
     private ulong _pitchLogStartMs;
     private bool _pitchLogStarted;
 
-    private void LogPitchDebug(float pitchErr, float pitchCmd, float pitchRate, float gMeasured, float dt)
+    private void LogPitchDebug(float pitchErr, float pitchCmd, float pitchRate, float gMeasured, float pitchAuth, float dt)
     {
         if (!_pitchLogStarted) { _pitchLogStarted = true; _pitchLogStartMs = Time.GetTicksMsec(); }
         _pitchLogAccum += dt;
@@ -686,7 +686,7 @@ public partial class Pilot : VehicleComponent
         // Only log when inside the 10° cone — the final approach, where the
         // brake behavior matters. Outside this band the log is noise.
         if (Mathf.Abs(pitchErr) >= 10f) return;
-        GD.Print($"[PITCH t={(Time.GetTicksMsec() - _pitchLogStartMs) / 1000.0:F2}s] err={pitchErr,6:F1}° cmd={pitchCmd,6:F1}° rate={pitchRate,6:F1}°/s G={gMeasured,5:F2} int={_pitchInt,6:F2} pP={DebugPitchCmdP,6:F1} pI={DebugPitchCmdI,6:F1} pD={DebugPitchCmdD,6:F1}");
+        GD.Print($"[PITCH t={(Time.GetTicksMsec() - _pitchLogStartMs) / 1000.0:F2}s] err={pitchErr,6:F1}° cmd={pitchCmd,6:F1}° rate={pitchRate,6:F1}°/s G={gMeasured,5:F2} int={_pitchInt,6:F2} pP={DebugPitchCmdP,6:F1} pI={DebugPitchCmdI,6:F1} pD={DebugPitchCmdD,6:F1} auth={pitchAuth,4:F2} mode={(TurnModeUsingRoll ? "ROLL" : "YAW")}");
     }
 
     public override void _Process(double delta)
@@ -1429,7 +1429,7 @@ public partial class Pilot : VehicleComponent
 
         // In-game pitch debug monitor (see LogPitchDebug): logs the pitch
         // error, command, integral state, G, and rate every 0.25 s.
-        LogPitchDebug(pitchErr, pitchCmd, pitchRate, fm.LoadFactorG, dt);
+        LogPitchDebug(pitchErr, pitchCmd, pitchRate, fm.LoadFactorG, pitchAuth, dt);
 
         RouteCommands(rig);
     }
