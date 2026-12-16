@@ -1169,12 +1169,16 @@ public partial class Pilot : VehicleComponent
             // PROXIMITY BRAKE: inside the band, ease the command hard — the
             // pilot STOPS pitching early so the nose settles AT the crosshair
             // instead of creeping through it. This is the "stop pitching when
-            // you get there" authority the rate brake alone doesn't give. Linear
-            // + additive (can't ring); fires on PROXIMITY ALONE (no rate gate,
-            // no direction check — the old rate gate let the command stay
+            // you get there" authority the rate brake alone doesn't give.
+            // Linear + additive (can't ring); fires on PROXIMITY ALONE (no rate
+            // gate, no direction check — the old rate gate let the command stay
             // positive through the zero-crossing = the overshoot). The counter
             // opposes the rate's direction, so it brakes motion in BOTH
-            // directions (toward and away from the aim).
+            // directions (toward and away from the aim). The brake now scales
+            // with the INTEGRAL's contribution: when the error is inside the
+            // band, the brake DOMINATES the integral (the integral keeps
+            // pushing even as the error goes negative, so a rate-only brake
+            // couldn't stop the nose AT the aim).
             if (PitchProximityBrakeBandDeg > 1e-3f && !gCeiling)
             {
                 if (Mathf.Abs(pitchErr) < PitchProximityBrakeBandDeg
@@ -1182,8 +1186,12 @@ public partial class Pilot : VehicleComponent
                 {
                     // The counter scales with the remaining error: the closer to
                     // the aim, the harder the brake — it asymptotes to the
-                    // crosshair instead of cutting the pull dead.
-                    float brake = PitchBrakePerRate * Mathf.Abs(pitchRate)
+                    // crosshair instead of cutting the pull dead. The integral
+                    // term is ADDED to the brake's strength: inside the band,
+                    // the brake must overcome the integral's pull, not just the
+                    // rate's momentum.
+                    float brake = (PitchBrakePerRate * Mathf.Abs(pitchRate)
+                        + Mathf.Abs(DebugPitchCmdI))
                         * (1f - Mathf.Abs(pitchErr) / PitchProximityBrakeBandDeg);
                     pitchCmd -= Mathf.Sign(pitchRate) * brake;
                 }
