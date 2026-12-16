@@ -1113,9 +1113,15 @@ public partial class Pilot : VehicleComponent
         // non-ceiling command, NOT scaled by a G-derived taper (the taper was
         // a plant feedback loop: command → G → taper → command = the limit
         // cycle). The bank gate still softens the command below the ceiling.
-        float gatedTarget = gCeiling
-            ? (!float.IsNaN(_pitchLastCmd) ? _pitchLastCmd : rawCmd * pitchAuth)
-            : rawCmd * pitchAuth;
+        // THE GATE WINS: when the bank gate ZEROES the command (misaligned
+        // outside the cone), the hold must NOT resurrect the last command —
+        // the frozen value ignored pitchAuth and kept pitching while the
+        // wings swung over. When gated to 0, the hold is skipped entirely.
+        float gatedTarget;
+        if (gCeiling && pitchAuth > 1e-3f)
+            gatedTarget = !float.IsNaN(_pitchLastCmd) ? _pitchLastCmd : rawCmd * pitchAuth;
+        else
+            gatedTarget = rawCmd * pitchAuth;
         // CONE-ENTRY PITCH-RATE CANCELLATION: on the ROLL→YAW edge the pilot
         // first bleeds off the live pitch rate — a stored-up climb that would
         // otherwise carry the nose past the crosshair once the wings go level.
@@ -1246,6 +1252,13 @@ public partial class Pilot : VehicleComponent
             }
             if (!float.IsNaN(_pitchLastCmd))
                 pitchCmd = Mathf.MoveToward(_pitchLastCmd, pitchCmd, CommandRateDegPerSec * dt);
+            // HARD-STOP SNAP: when the bank gate ZEROES the command (the wings
+            // are misaligned outside the cone), the rate limiter would still
+            // ramp the command down at CommandRateDegPerSec — a visible pitch
+            // during the roll. When the gate is fully closed the command is
+            // SNAPPED to 0 instead: no pitch authority at all while misaligned.
+            if (TurnModeUsingRoll && pitchAuth <= 1e-3f)
+                pitchCmd = 0f;
         }
         _pitchLastCmd = pitchCmd;
         // BANK GATE — freeze REMOVED. It bled the integral by pitchErr·dt every
