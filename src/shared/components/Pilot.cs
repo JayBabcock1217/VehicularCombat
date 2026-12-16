@@ -80,7 +80,7 @@ public partial class Pilot : VehicleComponent
     /// It only acts when the nose is genuinely overshooting (the predicted stop
     /// distance exceeds the remaining error), so it never fights a steady pull.
     /// 0 = off.</summary>
-    [Export] public float PitchBrakePerRate { get; set; } = 0.6f;
+    [Export] public float PitchBrakePerRate { get; set; } = 1.0f;
     /// <summary>Pitch-rate (deg/s) above which braking begins: the closing rate
     /// that would carry the nose past the crosshair. Below this, no brake.
     /// Lower = brake kicks in earlier (stops faster at the crosshair).</summary>
