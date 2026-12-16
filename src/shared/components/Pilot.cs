@@ -569,12 +569,16 @@ public partial class Pilot : VehicleComponent
     private float _pitchInt, _rollInt, _yawInt;
     private float _pitchLastCmd = float.NaN, _rollLastCmd = float.NaN, _yawLastCmd = float.NaN;
 
-    // Cone-entry pitch-rate cancellation window (see the pitch section): the
-    // counter command and its expiry time (seconds, monotonic via
-    // Time.GetTicksMsec). Both live on the component so the window survives
-    // between control steps; ResetPid clears them.
+    // Cone-entry RATE-CANCELLATION window (see the cone-entry section): on
+    // cone entry the pilot FIRST cancels the live angular velocity on EACH
+    // axis (pitch, roll, yaw) — a stored-up rotation the aircraft keeps
+    // carrying into the wings-level law. The counter commands and their
+    // expiry time live on the component so the window survives between
+    // control steps; ResetPid clears them. NaN = no counter on that axis.
     private double _coneEntryCancelUntil = 0.0;
-    private float _coneEntryCancelCmd = 0f;
+    private float _coneEntryCancelPitch = float.NaN;
+    private float _coneEntryCancelRoll = float.NaN;
+    private float _coneEntryCancelYaw = float.NaN;
 
     // Previous bank target (deg) for the target-rate feedforward: the rate of
     // the target's motion is (target − prevTarget)/dt, used to LEAD the roll
@@ -652,7 +656,9 @@ public partial class Pilot : VehicleComponent
         _pitchInt = _rollInt = _yawInt = 0f;
         _pitchLastCmd = _rollLastCmd = _yawLastCmd = float.NaN;
         _coneEntryCancelUntil = 0.0;
-        _coneEntryCancelCmd = 0f;
+        _coneEntryCancelPitch = float.NaN;
+        _coneEntryCancelRoll = float.NaN;
+        _coneEntryCancelYaw = float.NaN;
         _prevRollTarget = float.NaN;
         _prevBankDemand = float.NaN;
         TurnModeUsingRoll = false;
@@ -1144,32 +1150,51 @@ public partial class Pilot : VehicleComponent
         float gatedTarget = gCeiling
             ? (!float.IsNaN(_pitchLastCmd) ? _pitchLastCmd : rawCmd * pitchAuth)
             : rawCmd * pitchAuth;
-        // CONE-ENTRY PITCH-RATE CANCELLATION: on the ROLL→YAW edge the pilot
-        // first bleeds off the live pitch rate — a stored-up climb that would
-        // otherwise carry the nose past the crosshair once the wings go level.
-        // The counter command (opposite sign, magnitude rate/time) REPLACES the
-        // PID target for ConeEntryCancelSec, then the normal law resumes from
-        // the current command (no snap). It releases early if the rate dies
-        // first, never fires at the G-ceiling (ceiling law wins), and only acts
-        // when a real rate exists (a zero-rate entry gets no counter).
-        if (coneEntryEdge && !gCeiling && Mathf.Abs(pitchRate) > 1e-2f)
+        // CONE-ENTRY RATE CANCELLATION (ALL AXES): on the ROLL→YAW edge the
+        // pilot FIRST cancels the live angular velocity on EACH axis — a
+        // stored-up rotation the aircraft keeps carrying into the wings-level
+        // law. The counter command per axis (opposite sign, magnitude
+        // rate/time, floored at ConeEntryCancelMinDeg) REPLACES that axis's
+        // PID output for ConeEntryCancelSec, then the normal law resumes from
+        // the current command (no snap). Each axis releases early if its rate
+        // dies first. Pitch never fires at the G-ceiling (ceiling law wins);
+        // roll/yaw have no ceiling so they always cancel. An axis with a
+        // ~zero rate gets no counter (NaN = inactive for that axis).
+        if (coneEntryEdge)
         {
-            float cancelCmd = -Mathf.Sign(pitchRate) * Mathf.Max(Mathf.Abs(pitchRate) / Mathf.Max(ConeEntryCancelSec, 0.05f), ConeEntryCancelMinDeg);
-            // CLAMP TO THE FULL COMMAND RANGE, NOT pitchLimit: the counter is a
-            // PUSH (nose-down), not a pull, so the 9g pull ceiling must not
-            // limit it. In an aggressive turn the pitch rate is 20–30°/s, so
-            // rate/time wants 20–30° of elevator — clamped to the 8° pull limit
-            // only 8° is applied and most of the climb is left un-cancelled
-            // ("isn't strong enough most of the time"). The full range
-            // (MaxCommandDeg) lets the counter actually bleed the rate.
-            _coneEntryCancelCmd = Mathf.Clamp(cancelCmd, -MaxCommandDeg, MaxCommandDeg);
+            float cancelTime = Mathf.Max(ConeEntryCancelSec, 0.05f);
+            // PITCH: the ceiling law wins — no counter at the ceiling.
+            if (!gCeiling && Mathf.Abs(pitchRate) > 1e-2f)
+            {
+                float c = -Mathf.Sign(pitchRate) * Mathf.Max(Mathf.Abs(pitchRate) / cancelTime, ConeEntryCancelMinDeg);
+                // CLAMP TO THE FULL COMMAND RANGE, NOT pitchLimit: the counter
+                // is a PUSH (nose-down), not a pull, so the 9g pull ceiling
+                // must not limit it.
+                _coneEntryCancelPitch = Mathf.Clamp(c, -MaxCommandDeg, MaxCommandDeg);
+            }
+            else _coneEntryCancelPitch = float.NaN;
+            // ROLL: cancel the bank rate (the wings keep rolling into the
+            // wings-level law otherwise).
+            if (Mathf.Abs(bankRate) > 1e-2f)
+            {
+                float c = -Mathf.Sign(bankRate) * Mathf.Max(Mathf.Abs(bankRate) / cancelTime, ConeEntryCancelMinDeg);
+                _coneEntryCancelRoll = Mathf.Clamp(c, -MaxCommandDeg, MaxCommandDeg);
+            }
+            else _coneEntryCancelRoll = float.NaN;
+            // YAW: cancel the heading rate (the nose keeps swinging past the
+            // crosshair otherwise).
+            if (Mathf.Abs(yawRate) > 1e-2f)
+            {
+                float c = -Mathf.Sign(yawRate) * Mathf.Max(Mathf.Abs(yawRate) / cancelTime, ConeEntryCancelMinDeg);
+                _coneEntryCancelYaw = Mathf.Clamp(c, -MaxCommandDeg, MaxCommandDeg);
+            }
+            else _coneEntryCancelYaw = float.NaN;
             _coneEntryCancelUntil = Time.GetTicksMsec() / 1000.0 + ConeEntryCancelSec;
         }
         bool cancelActive = _coneEntryCancelUntil > 0.0
-            && Time.GetTicksMsec() / 1000.0 < _coneEntryCancelUntil
-            && Mathf.Abs(pitchRate) > 1e-2f; // still bleeding, rate alive
+            && Time.GetTicksMsec() / 1000.0 < _coneEntryCancelUntil;
         float pitchCmd;
-        if (cancelActive)
+        if (cancelActive && !float.IsNaN(_coneEntryCancelPitch) && Mathf.Abs(pitchRate) > 1e-2f)
         {
             // CONE-ENTRY COUNTER: applied at FULL magnitude the instant it
             // fires (it is the command that bleeds the rate — ramping it in
@@ -1177,7 +1202,7 @@ public partial class Pilot : VehicleComponent
             // the counter is computed ONCE at the edge and held for the window,
             // so it doesn't change mid-window; the command simply sits at the
             // counter value until the window expires or the rate dies.
-            pitchCmd = _coneEntryCancelCmd;
+            pitchCmd = _coneEntryCancelPitch;
         }
         else
         {
@@ -1352,7 +1377,12 @@ public partial class Pilot : VehicleComponent
         float rollTargetCmd = rollPid + rollFf + rollRateFf;
         rollTargetCmd = Mathf.Clamp(rollTargetCmd, -MaxCommandDeg, MaxCommandDeg);
         float rollCmd = rollTargetCmd;
-        if (!float.IsNaN(_rollLastCmd))
+        // CONE-ENTRY ROLL-RATE COUNTER: while the window is active and the
+        // bank rate is alive, the counter REPLACES the roll command (the
+        // wings stop rolling instead of carrying into the wings-level law).
+        if (cancelActive && !float.IsNaN(_coneEntryCancelRoll) && Mathf.Abs(bankRate) > 1e-2f)
+            rollCmd = _coneEntryCancelRoll;
+        else if (!float.IsNaN(_rollLastCmd))
             rollCmd = Mathf.MoveToward(_rollLastCmd, rollTargetCmd, CommandRateDegPerSec * dt);
         _rollLastCmd = rollCmd;
 
@@ -1443,6 +1473,11 @@ public partial class Pilot : VehicleComponent
         float yawCmd = RateDampedPi(ref _yawInt, ref _yawLastCmd,
             yawErr, yawRateFb, dt, YawKp * sched, YawKi * schedKi, YawKd * sched,
             MaxCommandDeg, CommandRateDegPerSec);
+        // CONE-ENTRY YAW-RATE COUNTER: while the window is active and the yaw
+        // rate is alive, the counter REPLACES the yaw command (the nose stops
+        // swinging instead of carrying past the crosshair).
+        if (cancelActive && !float.IsNaN(_coneEntryCancelYaw) && Mathf.Abs(yawRate) > 1e-2f)
+            yawCmd = _coneEntryCancelYaw;
 
         // Relay overrides (offline tuner auto-tune) win over the PID outputs.
         if (!float.IsNaN(_relayPitchCmd)) pitchCmd = _relayPitchCmd;
