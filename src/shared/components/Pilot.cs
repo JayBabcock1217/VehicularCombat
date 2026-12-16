@@ -657,11 +657,11 @@ public partial class Pilot : VehicleComponent
     // build` output) is provable from the log instead of guesswork.
     private bool _gainDumped;
 
-    // Periodic PITCH debug monitor: every 0.25 s of real-time flight, log the
-    // pitch error, command, integral state, G, and rate — the in-game
-    // counterpart of the probe's pitch columns. This catches what the headless
-    // probe can't: mouse-aim noise, frame-dt variation, and any live-loop
-    // oscillation the fixed-step probe misses.
+    // Periodic PITCH debug monitor: every 0.05 s of real-time flight, log the
+    // pitch error, command, integral state, G, and rate — but ONLY when the
+    // error is inside a 10° cone of the crosshair (the final approach). This
+    // catches what the headless probe can't: mouse-aim noise, frame-dt
+    // variation, and any live-loop oscillation the fixed-step probe misses.
     private float _pitchLogAccum;
     private ulong _pitchLogStartMs;
     private bool _pitchLogStarted;
@@ -670,8 +670,11 @@ public partial class Pilot : VehicleComponent
     {
         if (!_pitchLogStarted) { _pitchLogStarted = true; _pitchLogStartMs = Time.GetTicksMsec(); }
         _pitchLogAccum += dt;
-        if (_pitchLogAccum < 0.25f) return;
+        if (_pitchLogAccum < 0.05f) return; // 0.05 s = 20 Hz polling
         _pitchLogAccum = 0f;
+        // Only log when inside the 10° cone — the final approach, where the
+        // brake behavior matters. Outside this band the log is noise.
+        if (Mathf.Abs(pitchErr) >= 10f) return;
         GD.Print($"[PITCH t={(Time.GetTicksMsec() - _pitchLogStartMs) / 1000.0:F2}s] err={pitchErr,6:F1}° cmd={pitchCmd,6:F1}° rate={pitchRate,6:F1}°/s G={gMeasured,5:F2} int={_pitchInt,6:F2} pP={DebugPitchCmdP,6:F1} pI={DebugPitchCmdI,6:F1} pD={DebugPitchCmdD,6:F1}");
     }
 
