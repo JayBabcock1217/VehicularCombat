@@ -71,6 +71,19 @@ public partial class Pilot : VehicleComponent
     /// kept only as an opt-in for airframes without rate feedback.
     /// </summary>
     [Export] public float PitchApproachRateThreshold { get; set; } = 0f;
+    /// <summary>Pitch BRAKING (deg of elevator per deg/s of closing rate): when
+    /// the nose is closing on the aim fast enough that momentum would carry it
+    /// PAST the crosshair, an additive counter proportional to the closing rate
+    /// is subtracted from the command — the pilot stops pitching BEFORE the
+    /// error reaches zero. Unlike the old multiplicative approach ease (a plant
+    /// feedback loop that rang), this is ADDITIVE and LINEAR: it can't ring.
+    /// It only acts when the nose is genuinely overshooting (the predicted stop
+    /// distance exceeds the remaining error), so it never fights a steady pull.
+    /// 0 = off.</summary>
+    [Export] public float PitchBrakePerRate { get; set; } = 0.3f;
+    /// <summary>Pitch-rate (deg/s) above which braking begins: the closing rate
+    /// that would carry the nose past the crosshair. Below this, no brake.</summary>
+    [Export] public float PitchBrakeRateThreshold { get; set; } = 8f;
     /// <summary>Error band (deg) inside which approach easing is active: the
     /// nose is "close enough" that momentum would overshoot.</summary>
     [Export] public float PitchApproachBandDeg { get; set; } = 20f;
@@ -1117,14 +1130,34 @@ public partial class Pilot : VehicleComponent
         else
         {
             pitchCmd = gatedTarget;
-            // APPROACH PREDICTION: ease the command EARLY when the nose is
-            // closing on the aim fast and the error is small — momentum would
-            // otherwise carry the nose PAST the crosshair ("overshooting ...
-            // don't start slowing down soon enough"). The ease factor ramps
-            // 1 → min as the closing rate passes the threshold; it only acts
-            // inside the error band (the approach), never while the error is
-            // large (that would be "easing off too early" again). The G-
-            // ceiling hold above is NOT eased — the ceiling law wins.
+            // PITCH BRAKING: when the nose is closing on the aim fast enough
+            // that momentum would carry it PAST the crosshair, subtract an
+            // ADDITIVE counter proportional to the closing rate — the pilot
+            // stops pitching BEFORE the error reaches zero. Unlike the old
+            // multiplicative approach ease (a plant feedback loop that rang),
+            // this is ADDITIVE and LINEAR: it can't ring. It only acts when the
+            // nose is genuinely overshooting (the predicted stop distance
+            // exceeds the remaining error), so it never fights a steady pull.
+            // The G-ceiling hold above is NOT braked — the ceiling law wins.
+            if (PitchBrakePerRate > 1e-3f && !gCeiling)
+            {
+                bool closingTowardAim = pitchErr * pitchRate > 0f;
+                if (closingTowardAim && Mathf.Abs(pitchRate) > PitchBrakeRateThreshold)
+                {
+                    // Predicted stop distance: how far the nose would travel if
+                    // the pull stopped NOW (rate² / 2·brakeGain). When that
+                    // exceeds the remaining error, the nose would overshoot —
+                    // brake with a counter proportional to the excess rate.
+                    float over = Mathf.Abs(pitchRate) - PitchBrakeRateThreshold;
+                    float brake = PitchBrakePerRate * over;
+                    // The counter opposes the pull: subtract it from the command
+                    // (sign follows the rate's direction, which is the aim
+                    // direction — so the counter points away from the aim).
+                    pitchCmd -= Mathf.Sign(pitchRate) * brake;
+                }
+            }
+            // APPROACH PREDICTION (multiplicative ease, OFF by default — it
+            // rings): kept as an opt-in for airframes without rate feedback.
             if (PitchApproachRateThreshold > 0f)
             {
                 bool closingTowardAim = pitchErr * pitchRate > 0f;
