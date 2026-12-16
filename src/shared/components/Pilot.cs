@@ -1057,7 +1057,14 @@ public partial class Pilot : VehicleComponent
         if (TurnModeUsingRoll)
         {
             float bankGateErr = Mathf.Abs(rollTarget - bankActual);
-            pitchAuth = Mathf.Clamp(bankGateErr / RollGateToleranceDeg, 0f, 1f);
+            // INVERTED on purpose: auth=0 while MISALIGNED (error beyond the
+            // tolerance — the pilot does not pitch until roll-aligned), ramps
+            // to 1 as the bank closes to within the tolerance. (The first
+            // hard-stop attempt used err/tolerance directly, which is
+            // BACKWARDS: it granted full authority while misaligned and cut
+            // it when aligned — the log showed auth=1.00 in ROLL mode while
+            // the wings swung over.)
+            pitchAuth = 1f - Mathf.Clamp(bankGateErr / RollGateToleranceDeg, 0f, 1f);
         }
         float pitchErr = pitchOffsetDeg;
         // G-LOAD CEILING — INTEGRAL HOLD (no command switching, no easing). The
