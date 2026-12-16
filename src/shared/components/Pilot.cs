@@ -81,6 +81,20 @@ public partial class Pilot : VehicleComponent
     /// distance exceeds the remaining error), so it never fights a steady pull.
     /// 0 = off.</summary>
     [Export] public float PitchBrakePerRate { get; set; } = 1.0f;
+    /// <summary>Approach integral bleed (1/s per deg/s): while the nose is
+    /// CLOSING on the aim, the pitch integral is drained proportionally to the
+    /// closing rate — the stored pull bleeds off as the nose arrives, so the
+    /// command eases IN TIME and the momentum lands the nose ON the crosshair.
+    /// This is the textbook anti-windup answer to "the PID overshoots": the
+    /// integral no longer carries the nose past the target. 0 = off (legacy
+    /// windup behavior).</summary>
+    [Export] public float PitchApproachIntegralBleedPerRate { get; set; } = 0.15f;
+    /// <summary>Arrival lookahead (s): the integral bleeds only when the nose
+    /// is closing fast enough to reach the crosshair within this time (the
+    /// predicted stop distance covers the remaining error). Keeps the integral
+    /// intact through the pull; bleeds the stored pull only at arrival.
+    /// 0 = bleed on any closing motion (legacy, too aggressive).</summary>
+    [Export] public float PitchApproachIntegralLookaheadSec { get; set; } = 0.5f;
     /// <summary>Arrival coast: when the nose is CLOSING on the aim fast enough
     /// that it will reach the crosshair within this lookahead time, the pitch
     /// command is CANCELLED (coast) — the pilot stops pitching IN TIME so the
@@ -1207,93 +1221,42 @@ public partial class Pilot : VehicleComponent
         else
         {
             pitchCmd = gatedTarget;
-            // PITCH BRAKING: when the nose is closing on the aim fast enough
-            // that momentum would carry it PAST the crosshair, subtract an
-            // ADDITIVE counter proportional to the closing rate — the pilot
-            // stops pitching BEFORE the error reaches zero. Unlike the old
-            // multiplicative approach ease (a plant feedback loop that rang),
-            // this is ADDITIVE and LINEAR: it can't ring. It only acts when the
-            // nose is genuinely overshooting (the predicted stop distance
-            // exceeds the remaining error), so it never fights a steady pull.
-            // The G-ceiling hold above is NOT braked — the ceiling law wins.
-            if (PitchBrakePerRate > 1e-3f && !gCeiling)
-            {
-                bool closingTowardAim = pitchErr * pitchRate > 0f;
-                if (closingTowardAim && Mathf.Abs(pitchRate) > PitchBrakeRateThreshold)
-                {
-                    // Predicted stop distance: how far the nose would travel if
-                    // the pull stopped NOW (rate² / 2·brakeGain). When that
-                    // exceeds the remaining error, the nose would overshoot —
-                    // brake with a counter proportional to the excess rate.
-                    float over = Mathf.Abs(pitchRate) - PitchBrakeRateThreshold;
-                    float brake = PitchBrakePerRate * over;
-                    // The counter opposes the pull: subtract it from the command
-                    // (sign follows the rate's direction, which is the aim
-                    // direction — so the counter points away from the aim).
-                    pitchCmd -= Mathf.Sign(pitchRate) * brake;
-                }
-            }
-            // ARRIVAL COAST: when the nose is closing on the aim fast enough
-            // that it will reach the crosshair within the lookahead time,
-            // CANCEL the command — the pilot stops pitching IN TIME and the
-            // momentum carries the nose onto the crosshair with nothing left
-            // over. This is the exact "stop in time" authority: the brake can
-            // only bleed a fraction of the command (the integral keeps
-            // pulling), leaving residual pull at the aim = overshoot. Fires
-            // only on a predictable arrival (rate covers the remaining error
-            // within the lookahead), never during a steady pull. The G-pull
-            // is untouched: no scaling of the command, just a coast at arrival.
-            if (PitchArrivalLookaheadSec > 1e-3f && !gCeiling)
+            // ===== INTEGRAL ANT I-WINDUP (the textbook anti-windup) =====
+            // The PID's OWN integral is the "stop at the target" mechanism:
+            // when the nose is approaching, the integral must NOT keep
+            // accumulating pull it will spend AFTER the target. Two classic
+            // anti-windup rules, applied to the integral state directly
+            // (never to the command — the command stays the one continuous
+            // PID output, so there is no switching transient):
+            // 1. CONDITIONAL INTEGRATION: while the error is LARGE and the
+            //    rate is already moving toward the aim, the integral is
+            //    FROZEN — no pull is stored for a phase that needs none.
+            // 2. APPROACH BLEED: while CLOSING on the aim, the integral is
+            //    bled proportionally to the closing rate — the stored pull
+            //    drains as the nose arrives, so the command eases off IN TIME
+            //    and the momentum lands the nose ON the crosshair.
+            // The G-ceiling freeze above is untouched (the ceiling law wins);
+            // the approach mechanisms only act BELOW the ceiling.
+            if (!gCeiling)
             {
                 bool closing = pitchErr * pitchRate > 0f;
                 if (closing && Mathf.Abs(pitchRate) > 1e-2f)
                 {
+                    // ARRIVAL-CONDITIONED bleed: only drain the integral when
+                    // the nose is genuinely ARRIVING — the remaining error is
+                    // smaller than the distance it would travel in the lookahead
+                    // time. Draining on ANY closing motion (the first version)
+                    // killed the integral during the early pull (pInt -> 0, the
+                    // command stuck low, G capped at ~4). The condition keeps
+                    // the integral intact through the pull and only bleeds the
+                    // stored pull as the nose crosses onto the crosshair.
                     float remaining = Mathf.Abs(pitchErr);
-                    float predicted = Mathf.Abs(pitchRate) * PitchArrivalLookaheadSec;
+                    float predicted = Mathf.Abs(pitchRate) * PitchApproachIntegralLookaheadSec;
                     if (predicted >= remaining)
                     {
-                        // The nose will reach the aim within the lookahead —
-                        // coast: the command is zeroed, momentum lands the
-                        // nose on the crosshair.
-                        pitchCmd = 0f;
-                    }
-                }
-            }
-            // PROXIMITY BRAKE: inside the band, ease the command — the pilot
-            // STOPS pitching early so the nose settles AT the crosshair
-            // instead of creeping through it. Fires when CLOSING on the aim
-            // (the approach) OR when the nose is AT the aim with rate alive
-            // (the zero-crossing — the old check let the rate drift the nose
-            // past the crosshair). The brake opposes the RATE only: it must
-            // never eat the steady pull (an earlier version added the
-            // integral's contribution to the brake, which drove cmd -> ~0
-            // near the aim and capped sustained G at ~3-4 — "only pulling 4g").
-            if (PitchProximityBrakeBandDeg > 1e-3f && !gCeiling)
-            {
-                bool closing = pitchErr * pitchRate > 0f;
-                bool atAim = Mathf.Abs(pitchErr) < 0.75f; // crossing capture
-                if ((closing || atAim) && Mathf.Abs(pitchRate) > 1e-2f)
-                {
-                    // The counter scales with the remaining error: the closer to
-                    // the aim, the harder the brake — it asymptotes to the
-                    // crosshair instead of cutting the pull dead.
-                    float brake = PitchBrakePerRate * Mathf.Abs(pitchRate)
-                        * (1f - Mathf.Abs(pitchErr) / PitchProximityBrakeBandDeg);
-                    pitchCmd -= Mathf.Sign(pitchRate) * brake;
-                }
-            }
-            // APPROACH PREDICTION (multiplicative ease, OFF by default — it
-            // rings): kept as an opt-in for airframes without rate feedback.
-            if (PitchApproachRateThreshold > 0f)
-            {
-                bool closingTowardAim = pitchErr * pitchRate > 0f;
-                if (closingTowardAim && Mathf.Abs(pitchErr) < PitchApproachBandDeg)
-                {
-                    float over = Mathf.Abs(pitchRate) - PitchApproachRateThreshold;
-                    if (over > 0f)
-                    {
-                        float ease = Mathf.Clamp(1f - over / PitchApproachEaseSpan, PitchApproachEaseMin, 1f);
-                        pitchCmd *= ease;
+                        float bleed = Mathf.Abs(_pitchInt) * Mathf.Abs(pitchRate)
+                            * PitchApproachIntegralBleedPerRate * dt;
+                        _pitchInt -= Mathf.Sign(_pitchInt) * bleed;
                     }
                 }
             }
