@@ -81,6 +81,17 @@ public partial class Pilot : VehicleComponent
     /// distance exceeds the remaining error), so it never fights a steady pull.
     /// 0 = off.</summary>
     [Export] public float PitchBrakePerRate { get; set; } = 1.0f;
+    /// <summary>Arrival coast: when the nose is CLOSING on the aim fast enough
+    /// that it will reach the crosshair within this lookahead time, the pitch
+    /// command is CANCELLED (coast) — the pilot stops pitching IN TIME so the
+    /// momentum carries the nose onto the crosshair with nothing left over.
+    /// This is the "stop pitching in time" authority: the brake alone can only
+    /// bleed a fraction of the command (the integral keeps pulling), leaving
+    /// residual pull at the aim = overshoot. Cancellation is exact: nothing is
+    /// left to carry past. It fires only on a predictable arrival (rate
+    /// sufficient to cover the remaining error), never during a steady pull.
+    /// 0 = off.</summary>
+    [Export] public float PitchArrivalLookaheadSec { get; set; } = 0.5f;
     /// <summary>Pitch-rate (deg/s) above which braking begins: the closing rate
     /// that would carry the nose past the crosshair. Below this, no brake.
     /// Lower = brake kicks in earlier (stops faster at the crosshair).</summary>
@@ -1164,6 +1175,32 @@ public partial class Pilot : VehicleComponent
                     // (sign follows the rate's direction, which is the aim
                     // direction — so the counter points away from the aim).
                     pitchCmd -= Mathf.Sign(pitchRate) * brake;
+                }
+            }
+            // ARRIVAL COAST: when the nose is closing on the aim fast enough
+            // that it will reach the crosshair within the lookahead time,
+            // CANCEL the command — the pilot stops pitching IN TIME and the
+            // momentum carries the nose onto the crosshair with nothing left
+            // over. This is the exact "stop in time" authority: the brake can
+            // only bleed a fraction of the command (the integral keeps
+            // pulling), leaving residual pull at the aim = overshoot. Fires
+            // only on a predictable arrival (rate covers the remaining error
+            // within the lookahead), never during a steady pull. The G-pull
+            // is untouched: no scaling of the command, just a coast at arrival.
+            if (PitchArrivalLookaheadSec > 1e-3f && !gCeiling)
+            {
+                bool closing = pitchErr * pitchRate > 0f;
+                if (closing && Mathf.Abs(pitchRate) > 1e-2f)
+                {
+                    float remaining = Mathf.Abs(pitchErr);
+                    float predicted = Mathf.Abs(pitchRate) * PitchArrivalLookaheadSec;
+                    if (predicted >= remaining)
+                    {
+                        // The nose will reach the aim within the lookahead —
+                        // coast: the command is zeroed, momentum lands the
+                        // nose on the crosshair.
+                        pitchCmd = 0f;
+                    }
                 }
             }
             // PROXIMITY BRAKE: inside the band, ease the command — the pilot
