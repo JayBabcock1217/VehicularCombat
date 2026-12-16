@@ -1429,8 +1429,19 @@ public partial class Pilot : VehicleComponent
         // only trim authority against the fin's weathercock moment — scaling it
         // fully starved the steady-state reach at high speed.
         float schedKi = sched + (1f - sched) * YawIntegralScheduleKeep;
+        // RATE FEEDBACK AT FULL STRENGTH: the rate term (yawRate * yawAuth) was
+        // scaled by the SAME authority as the error term, so during a bank turn
+        // (auth floored at YawBankTurnMinAuth = 0.5) the anti-cycle damping was
+        // HALVED exactly when the plant yaw limit cycle was worst — the log
+        // showed the rate swinging -55 -> +42 -> -30 deg/s with the error
+        // barely moving (the cycle survived at half damping). The floor should
+        // govern only the ERROR term (trim authority); the rate feedback is the
+        // ANTI-CYCLE mechanism and must stay at full strength through the turn.
+        float yawRateFb = Mathf.Abs(yawAuth) >= YawBankTurnMinAuth - 1e-3f
+            ? yawRate // floored (bank turn): full-strength rate damping
+            : yawRate * yawAuth; // open gate: scaled as before
         float yawCmd = RateDampedPi(ref _yawInt, ref _yawLastCmd,
-            yawErr, yawRate * yawAuth, dt, YawKp * sched, YawKi * schedKi, YawKd * sched,
+            yawErr, yawRateFb, dt, YawKp * sched, YawKi * schedKi, YawKd * sched,
             MaxCommandDeg, CommandRateDegPerSec);
 
         // Relay overrides (offline tuner auto-tune) win over the PID outputs.
