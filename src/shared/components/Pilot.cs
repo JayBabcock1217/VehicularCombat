@@ -1044,17 +1044,20 @@ public partial class Pilot : VehicleComponent
         // the nose stays on the old heading while the wings swing over, then
         // pitches through the banked turn. Inside the cone (flat mode) the
         // factor is 1 — pitch+yaw finish the aim immediately.
-        // FLOOR: the gate must never ZERO pitch — during a banked pull the
-        // bank error oscillates ±10° (the wings never hold perfectly still),
-        // and a zero-auth gate drags the command to 0 on every excursion
-        // ("the elevator resetting"), leaving the aircraft with no climb
-        // authority exactly when it needs it. The gate only SOFTENS pitch
-        // (min auth 0.4), so the pull persists through the oscillation.
+        // HARD STOP while misaligned: outside the cone the aircraft must roll
+        // FIRST — while the bank error is beyond the tolerance the pitch
+        // command is ZEROED (the pilot does not pitch until roll-aligned),
+        // then ramps back in linearly as the bank closes to the tolerance.
+        // (The old 0.4 floor kept ~40% authority during the roll, so the
+        // pilot pitched while misaligned — setting the tolerance smaller
+        // only steepened the ramp, it could never reach zero.) The cone
+        // gate's hysteresis (RollGateToleranceDeg) is the alignment check:
+        // aligned = |rollTarget − bankActual| within the tolerance.
         float pitchAuth = 1f;
         if (TurnModeUsingRoll)
         {
             float bankGateErr = Mathf.Abs(rollTarget - bankActual);
-            pitchAuth = Mathf.Max(0.4f, 1f - Mathf.Clamp(bankGateErr / RollGateToleranceDeg, 0f, 0.6f));
+            pitchAuth = Mathf.Clamp(bankGateErr / RollGateToleranceDeg, 0f, 1f);
         }
         float pitchErr = pitchOffsetDeg;
         // G-LOAD CEILING — INTEGRAL HOLD (no command switching, no easing). The
