@@ -167,7 +167,7 @@ public partial class Pilot : VehicleComponent
     /// (yawRate * yawAuth) still scales with it, so the anti-wobble mechanism
     /// is preserved — the floor only adds trim, not stiffness. 0 = legacy hard
     /// cut (no yaw in banked turns).</summary>
-    [Export] public float YawBankTurnMinAuth { get; set; } = 0.3f;
+    [Export] public float YawBankTurnMinAuth { get; set; } = 0.5f;
 
     /// <summary>Gain-scheduling reference speed (m/s): the speed the yaw gains
     /// were tuned at. The gains are scaled by (vRef/v)² so the LOOP gain stays
@@ -762,10 +762,17 @@ public partial class Pilot : VehicleComponent
         //   PITCH about the lateral +Z axis: positive rotation about +Z takes
         //     the nose UP, and the aim above the nose reads POSITIVE — the
         //     raw reading already matches the command convention (no flip).
-        //   YAW about UP: positive rotation about +Y takes the nose RIGHT
-        //     (+Z is left), so a LEFT aim reads NEGATIVE — negated to match
-        //     the positive = nose-left convention.
-        float headingOffsetDeg = -SignedProjectionAngle(aim, up, nose, 90f);
+        //   YAW about the WORLD up: positive rotation about +Y takes the nose
+        //     RIGHT (+Z is left), so a LEFT aim reads NEGATIVE — negated to
+        //     match the positive = nose-left convention. The reference is the
+        //     WORLD up (a FIXED vector), NOT the aircraft's up: at high bank
+        //     the aircraft's up is nearly horizontal, so projecting against it
+        //     makes the ⊥UP plane nearly vertical and the heading projection
+        //     SATURATES (bogus heading error → the bank gate cut the rudder →
+        //     "not yawing during the banked turn"). Against the world up the
+        //     heading error stays valid at ANY bank, so the rudder can yaw
+        //     through the turn.
+        float headingOffsetDeg = -SignedProjectionAngle(aim, Vector3.Up, nose, 90f);
         float yawOffsetDeg = headingOffsetDeg;
         float pitchOffsetDeg = SignedProjectionAngle(aim, right, nose, 90f);
 
@@ -1247,19 +1254,16 @@ public partial class Pilot : VehicleComponent
             }
         }
         float yawAuth = 1f - Mathf.Clamp((bankMag - gateCutoff) / YawBankFadeDeg, 0f, 1f);
-        // HARD CUT past the gate: during a bank turn the ⊥UP heading projection
-        // is ill-conditioned and the fin's weathercock + rudder sideslip couple
-        // into a self-sustaining yaw limit cycle (measured: rate ±40°/s with
-        // err ~0 — a PLANT cycle, not an error or integral problem, so no
-        // P/I/D or anti-windup change fixes it). Past the gate the heading
-        // changes via LIFT VECTORING anyway, so cutting the rudder entirely
-        // removes the coupling path instead of fading through it.
-        // BANK-TURN TRIM FLOOR: the hard cut leaves the residual lateral error
-        // un-trimmed in a bank+pitch turn ("undershoots the target"). Floor the
-        // authority at YawBankTurnMinAuth so the rudder keeps a TRIM
-        // contribution through the turn. The rate feedback (yawRate * yawAuth)
-        // still scales with the floored authority, so the anti-wobble mechanism
-        // is preserved — the floor adds trim, not stiffness. 0 = legacy hard cut.
+        // WORLD-RELATIVE HEADING ERROR: the heading projection now uses the
+        // WORLD up (a fixed reference), so it stays valid at ANY bank — the
+        // ⊥UP degeneracy that forced the hard cut is GONE. The gate now only
+        // fades the rudder (it no longer needs to cut it for degeneracy), and
+        // the trim floor keeps real yaw authority through the turn. The rate
+        // feedback (yawRate * yawAuth) still scales with the authority, so the
+        // anti-wobble mechanism (the milestone's fix for the plant yaw limit
+        // cycle) is preserved. The floor is YawBankTurnMinAuth (default 0.5):
+        // enough rudder to yaw through the turn, not so much that the sideslip
+        // couples into the cycle. 0 = legacy hard cut.
         if (bankMag > gateCutoff + YawBankFadeDeg * 0.5f)
             yawAuth = Mathf.Max(yawAuth, YawBankTurnMinAuth);
         float yawErr = yawOffsetDeg * yawAuth;
