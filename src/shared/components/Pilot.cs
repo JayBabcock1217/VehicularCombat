@@ -1034,30 +1034,19 @@ public partial class Pilot : VehicleComponent
         // and nothing is eased back. (The old fixed-rate bleed actively
         // reduced the elevator BELOW the achieved pull at 9g — "the pilot
         // eases off too early, reaches the target too slowly".)
-        // SMOOTH G-CEILING TAPER (replaces the hard binary gCeiling flip). The
-        // binary ceiling made the command SNAP between "hold the ceiling angle"
-        // and "live PID" every time the measured G flickered across the limit
-        // (measured in-flight: cmd oscillated 10.6° → 0° → −3.6° → 32.6° in sync
-        // with G crossing 9g — the switching WAS the pitch oscillation). The
-        // taper is continuous: authority falls smoothly from 1 to
-        // CeilingHoldAuth as G sweeps from (limit − band) to (limit + band),
-        // so there is no discrete event to snap on. The FLOOR MATTERS: at G ≥
-        // limit the command must HOLD the ceiling angle (what achieved 9g),
-        // never collapse to 0 — a zeroed command drops the nose, the error
-        // grows, and the full pull returns: the relaxation cycle reborn. The
-        // integral still FREEZES once past the limit (no further pull stored),
-        // but the command itself glides to its held value.
-        float gMeasured = fm.LoadFactorGLimiter;
+        // G-LOAD CEILING — COMMAND HOLD (the milestone law: "at 9g KEEP THE
+        // SAME ELEVATOR ANGLE"). The old SMOOTH TAPER scaled the command by a
+        // factor derived from the MEASURED G — but G is a CONSEQUENCE of the
+        // command, so that is a feedback loop through the plant: command ↑ →
+        // G ↑ → taper ↓ → command ↓ → G ↓ → taper ↑ → command ↑ = a limit
+        // cycle (the "pitch oscillation during the pull"). The hold has no
+        // such loop: at the ceiling the command is FROZEN at the value that
+        // achieved it — no scaling, no switching, no relaxation cycle. The
+        // integral also freezes (no further pull stored). The hold releases
+        // the moment G drops below the ceiling, so the PID resumes normal
+        // control.
+        float gMeasured = fm.LoadFactorG;
         float gLimit = MaxLoadFactorG;
-        float gTaperBand = 0.75f; // g of overlap around the ceiling
-        float gCeilingTaper = 1f;
-        if (gLimit > 0f)
-        {
-            float raw = Mathf.Clamp((gLimit + gTaperBand - gMeasured) / (2f * gTaperBand), 0f, 1f);
-            gCeilingTaper = Mathf.Max(raw, CeilingHoldAuth);
-        }
-        // Hard ceiling flag kept ONLY for the integral freeze + cone-entry
-        // cancel suppression (both are state holds, not command switches).
         bool gCeiling = gLimit > 0f && gMeasured >= gLimit;
         float pitchLimit = MaxPitchCommandDeg > 0f ? MaxPitchCommandDeg : MaxCommandDeg;
         // BANK GATE + G-LIMITER — BOTH applied as smooth ramps. The PID runs
@@ -1082,10 +1071,14 @@ public partial class Pilot : VehicleComponent
         DebugPitchCmdI = PitchKi * _pitchInt;
         DebugPitchCmdD = -PitchKd * pitchRate;
         rawCmd = Mathf.Clamp(rawCmd, -pitchLimit, pitchLimit);
-        // SMOOTH TAPER: the G ceiling scales the command continuously (no snap,
-        // floored at CeilingHoldAuth), and the bank gate softens it. Both
-        // multiply the same PID output, so the command is one continuous glide.
-        float gatedTarget = rawCmd * pitchAuth * gCeilingTaper;
+        // G-CEILING COMMAND HOLD: at the ceiling the command KEEPS THE SAME
+        // ANGLE that achieved it (the milestone law) — it is frozen at the last
+        // non-ceiling command, NOT scaled by a G-derived taper (the taper was
+        // a plant feedback loop: command → G → taper → command = the limit
+        // cycle). The bank gate still softens the command below the ceiling.
+        float gatedTarget = gCeiling
+            ? (!float.IsNaN(_pitchLastCmd) ? _pitchLastCmd : rawCmd * pitchAuth)
+            : rawCmd * pitchAuth;
         // CONE-ENTRY PITCH-RATE CANCELLATION: on the ROLL→YAW edge the pilot
         // first bleeds off the live pitch rate — a stored-up climb that would
         // otherwise carry the nose past the crosshair once the wings go level.
