@@ -63,8 +63,14 @@ public partial class Pilot : VehicleComponent
     /// aircraft's momentum will carry the nose past the crosshair otherwise.
     /// Ease factor = 1 − clamp((rate − threshold) / span, min, 1) applied to
     /// the command whenever the error is inside the prediction band. 0 = off.
+    /// NOTE: this ease is a MULTIPLICATIVE rate feedback — it rings during the
+    /// pull (ease in → pull drops → rate falls → ease out → pull climbs = a
+    /// limit cycle), the measured "pitch oscillation during the pull/approach".
+    /// The pitch PID's own D term (PitchKd) already damps the rate LINEARLY
+    /// without ringing, so the default is 0 (off); the multiplicative ease is
+    /// kept only as an opt-in for airframes without rate feedback.
     /// </summary>
-    [Export] public float PitchApproachRateThreshold { get; set; } = 12f;
+    [Export] public float PitchApproachRateThreshold { get; set; } = 0f;
     /// <summary>Error band (deg) inside which approach easing is active: the
     /// nose is "close enough" that momentum would overshoot.</summary>
     [Export] public float PitchApproachBandDeg { get; set; } = 20f;
@@ -543,6 +549,11 @@ public partial class Pilot : VehicleComponent
     // command. Wrap-safe differencing (the target spans ±180°).
     private float _prevRollTarget = float.NaN;
 
+    // Last VALID bank demand (deg): held when the ⊥nose projection degenerates
+    // (nose converging on a fixed aim) so the demand can't swing wildly past
+    // inverted. NaN = never computed yet. ResetPid clears it.
+    private float _prevBankDemand = float.NaN;
+
     // Bank-demand latch: once the bank has converged on the demanded bank,
     // the demand is FROZEN so attitude changes (pitching, roll oscillation,
     // bank unwinding) can't feed back into it. Without the latch, the ⊥nose
@@ -611,6 +622,7 @@ public partial class Pilot : VehicleComponent
         _coneEntryCancelUntil = 0.0;
         _coneEntryCancelCmd = 0f;
         _prevRollTarget = float.NaN;
+        _prevBankDemand = float.NaN;
         TurnModeUsingRoll = false;
     }
 
@@ -775,10 +787,23 @@ public partial class Pilot : VehicleComponent
         // target can go past ±90° (inverted flight) when the crosshair is
         // aimed there.
         Vector3 projNose = aim - nose * aim.Dot(nose); // the ⊥nose projection
+        float projLenSq = projNose.LengthSquared();
         float bankDemandDeg;
-        if (projNose.LengthSquared() < 1e-8f)
+        // PROJECTION DEGENERACY GUARD: as the nose CONVERGES on a FIXED aim,
+        // the ⊥nose projection SHRINKS toward zero — and near the degenerate
+        // point its angle becomes hypersensitive (tiny nose/aim changes swing
+        // it wildly). Measured with a HELD-Steady crosshair: the demand swept
+        // +78° → −148° (past inverted) while the aim never moved — the bank
+        // chased a PHANTOM target and drained. When the projection is small
+        // (nose within a few degrees of the aim), HOLD the last valid demand
+        // instead of letting it swing: the bank stays on the achieved turn
+        // until the aim genuinely moves away (the projection grows again).
+        // Threshold: projLen < 0.05 (the projection's magnitude, not squared)
+        // ≈ the nose within ~3° of the aim — small enough to only catch the
+        // degenerate zone, large enough to cover the swing.
+        if (projLenSq < 0.0025f) // 0.05² — projection magnitude below ~0.05
         {
-            bankDemandDeg = 0f; // no lateral info (aim along nose / straight up)
+            bankDemandDeg = !float.IsNaN(_prevBankDemand) ? _prevBankDemand : 0f;
         }
         else
         {
@@ -788,6 +813,7 @@ public partial class Pilot : VehicleComponent
             float sinPart = Vector3.Up.Cross(projHat).Dot(nose);
             float cosPart = Vector3.Up.Dot(projHat);
             bankDemandDeg = Mathf.RadToDeg(Mathf.Atan2(sinPart, cosPart));
+            _prevBankDemand = bankDemandDeg; // remember the last valid demand
         }
 
         // NOTE: the in-cone BANK HOLD is REMOVED. With an absolute target
