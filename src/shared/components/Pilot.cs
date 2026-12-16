@@ -84,7 +84,7 @@ public partial class Pilot : VehicleComponent
     /// <summary>Pitch-rate (deg/s) above which braking begins: the closing rate
     /// that would carry the nose past the crosshair. Below this, no brake.
     /// Lower = brake kicks in earlier (stops faster at the crosshair).</summary>
-    [Export] public float PitchBrakeRateThreshold { get; set; } = 5f;
+    [Export] public float PitchBrakeRateThreshold { get; set; } = 3f;
     /// <summary>Proximity brake: when the error is inside this band AND the
     /// nose is still moving toward the aim, an additive counter proportional
     /// to the CLOSING RATE is subtracted from the command — the pilot stops
