@@ -657,23 +657,22 @@ public partial class Pilot : VehicleComponent
     // build` output) is provable from the log instead of guesswork.
     private bool _gainDumped;
 
-    // Periodic BANK-VS-TARGET monitor: every 0.25 s of real-time flight, log
-    // the bank demand (the ⊥nose projection target), the actual bank, the bank
-    // error, the roll command, and the live bank rate — the in-game
-    // counterpart of the probe's roll columns. This catches what the headless
+    // Periodic PITCH debug monitor: every 0.25 s of real-time flight, log the
+    // pitch error, command, integral state, G, and rate — the in-game
+    // counterpart of the probe's pitch columns. This catches what the headless
     // probe can't: mouse-aim noise, frame-dt variation, and any live-loop
-    // oscillation the fixed-step probe misses. (Replaced the pitch monitor.)
-    private float _bankLogAccum;
-    private ulong _bankLogStartMs;
-    private bool _bankLogStarted;
+    // oscillation the fixed-step probe misses.
+    private float _pitchLogAccum;
+    private ulong _pitchLogStartMs;
+    private bool _pitchLogStarted;
 
-    private void LogBankVsTarget(float rollErr, float rollCmd, float bankRate, float dt)
+    private void LogPitchDebug(float pitchErr, float pitchCmd, float pitchRate, float gMeasured, float dt)
     {
-        if (!_bankLogStarted) { _bankLogStarted = true; _bankLogStartMs = Time.GetTicksMsec(); }
-        _bankLogAccum += dt;
-        if (_bankLogAccum < 0.25f) return;
-        _bankLogAccum = 0f;
-        GD.Print($"[BANK t={(Time.GetTicksMsec() - _bankLogStartMs) / 1000.0:F2}s] demand={DebugBankTargetDeg,7:F1}° actual={DebugBankActualDeg,7:F1}° err={rollErr,6:F1}° cmd={rollCmd,6:F1}° rate={bankRate,6:F1}°/s mode={(TurnModeUsingRoll ? "ROLL" : "YAW")}");
+        if (!_pitchLogStarted) { _pitchLogStarted = true; _pitchLogStartMs = Time.GetTicksMsec(); }
+        _pitchLogAccum += dt;
+        if (_pitchLogAccum < 0.25f) return;
+        _pitchLogAccum = 0f;
+        GD.Print($"[PITCH t={(Time.GetTicksMsec() - _pitchLogStartMs) / 1000.0:F2}s] err={pitchErr,6:F1}° cmd={pitchCmd,6:F1}° rate={pitchRate,6:F1}°/s G={gMeasured,5:F2} int={_pitchInt,6:F2} pP={DebugPitchCmdP,6:F1} pI={DebugPitchCmdI,6:F1} pD={DebugPitchCmdD,6:F1}");
     }
 
     public override void _Process(double delta)
@@ -1369,9 +1368,9 @@ public partial class Pilot : VehicleComponent
         LastRollCmdDeg = rollCmd;
         LastYawCmdDeg = yawCmd;
 
-        // In-game bank-vs-target monitor (see LogBankVsTarget): logs the bank
-        // demand, actual bank, error, command, rate, and turn mode every 0.25 s.
-        LogBankVsTarget(rollErr, rollCmd, bankRate, dt);
+        // In-game pitch debug monitor (see LogPitchDebug): logs the pitch
+        // error, command, integral state, G, and rate every 0.25 s.
+        LogPitchDebug(pitchErr, pitchCmd, pitchRate, fm.LoadFactorG, dt);
 
         RouteCommands(rig);
     }
