@@ -80,10 +80,18 @@ public partial class Pilot : VehicleComponent
     /// It only acts when the nose is genuinely overshooting (the predicted stop
     /// distance exceeds the remaining error), so it never fights a steady pull.
     /// 0 = off.</summary>
-    [Export] public float PitchBrakePerRate { get; set; } = 0.3f;
+    [Export] public float PitchBrakePerRate { get; set; } = 0.6f;
     /// <summary>Pitch-rate (deg/s) above which braking begins: the closing rate
-    /// that would carry the nose past the crosshair. Below this, no brake.</summary>
-    [Export] public float PitchBrakeRateThreshold { get; set; } = 8f;
+    /// that would carry the nose past the crosshair. Below this, no brake.
+    /// Lower = brake kicks in earlier (stops faster at the crosshair).</summary>
+    [Export] public float PitchBrakeRateThreshold { get; set; } = 5f;
+    /// <summary>Proximity brake: when the error is inside this band AND the
+    /// nose is still moving toward the aim, an additive counter proportional
+    /// to the CLOSING RATE is subtracted from the command — the pilot stops
+    /// pitching EARLY so the nose settles at the crosshair instead of drifting
+    /// in. Linear (can't ring); only fights motion that would overshoot, never
+    /// a steady pull. 0 = off.</summary>
+    [Export] public float PitchProximityBrakeBandDeg { get; set; } = 8f;
     /// <summary>Error band (deg) inside which approach easing is active: the
     /// nose is "close enough" that momentum would overshoot.</summary>
     [Export] public float PitchApproachBandDeg { get; set; } = 20f;
@@ -1153,6 +1161,26 @@ public partial class Pilot : VehicleComponent
                     // The counter opposes the pull: subtract it from the command
                     // (sign follows the rate's direction, which is the aim
                     // direction — so the counter points away from the aim).
+                    pitchCmd -= Mathf.Sign(pitchRate) * brake;
+                }
+            }
+            // PROXIMITY BRAKE: inside the band AND still moving toward the aim,
+            // ease the command hard — the pilot STOPS pitching early so the nose
+            // settles AT the crosshair instead of creeping through it. This is
+            // the "stop pitching when you get there" authority the rate brake
+            // alone doesn't give: the rate brake waits for momentum risk, this
+            // acts on proximity itself. Linear + additive (can't ring); only
+            // fires when motion would cross the aim, never a steady pull.
+            if (PitchProximityBrakeBandDeg > 1e-3f && !gCeiling)
+            {
+                if (Mathf.Abs(pitchErr) < PitchProximityBrakeBandDeg
+                    && pitchErr * pitchRate > 0f)
+                {
+                    // The counter scales with the remaining error: the closer to
+                    // the aim, the harder the brake — it asymptotes to the
+                    // crosshair instead of cutting the pull dead.
+                    float brake = PitchBrakePerRate * Mathf.Abs(pitchRate)
+                        * (1f - Mathf.Abs(pitchErr) / PitchProximityBrakeBandDeg);
                     pitchCmd -= Mathf.Sign(pitchRate) * brake;
                 }
             }
