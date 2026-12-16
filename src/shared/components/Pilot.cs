@@ -689,6 +689,26 @@ public partial class Pilot : VehicleComponent
         GD.Print($"[PITCH t={(Time.GetTicksMsec() - _pitchLogStartMs) / 1000.0:F2}s] err={pitchErr,6:F1}° cmd={pitchCmd,6:F1}° rate={pitchRate,6:F1}°/s G={gMeasured,5:F2} int={_pitchInt,6:F2} pP={DebugPitchCmdP,6:F1} pI={DebugPitchCmdI,6:F1} pD={DebugPitchCmdD,6:F1} auth={pitchAuth,4:F2} mode={(TurnModeUsingRoll ? "ROLL" : "YAW")}");
     }
 
+    // YAW debug for BANKED turns: every 0.05 s while the bank is past the
+    // yaw gate cutoff, log the heading error, rudder command, yaw rate, the
+    // gate authority, and the integral — the in-game counterpart of tuning
+    // the rudder through a bank turn. Outside a bank turn the log is silent.
+    private float _yawLogAccum;
+    private ulong _yawLogStartMs;
+    private bool _yawLogStarted;
+
+    private void LogYawBankTurnDebug(float yawErr, float yawCmd, float yawRate, float yawAuth, float bankMag, float dt)
+    {
+        if (!_yawLogStarted) { _yawLogStarted = true; _yawLogStartMs = Time.GetTicksMsec(); }
+        _yawLogAccum += dt;
+        if (_yawLogAccum < 0.05f) return; // 0.05 s = 20 Hz polling
+        _yawLogAccum = 0f;
+        // Only log during a BANKED turn (bank past the gate cutoff) — that's
+        // where the rudder trim matters. Level flight = silent.
+        if (bankMag <= YawBankCutoffDeg) return;
+        GD.Print($"[YAW-BANK t={(Time.GetTicksMsec() - _yawLogStartMs) / 1000.0:F2}s] bank={bankMag,6:F1}° err={yawErr,6:F1}° cmd={yawCmd,6:F1}° rate={yawRate,6:F1}°/s auth={yawAuth,4:F2} int={_yawInt,6:F2}");
+    }
+
     public override void _Process(double delta)
     {
         // The headless server only reads stats; editor never _Process-es.
@@ -1053,18 +1073,19 @@ public partial class Pilot : VehicleComponent
         // only steepened the ramp, it could never reach zero.) The cone
         // gate's hysteresis (RollGateToleranceDeg) is the alignment check:
         // aligned = |rollTarget − bankActual| within the tolerance.
+        // FLOOR: the gate must never ZERO pitch — during a banked pull the
+        // bank error oscillates ±10° (the wings never hold perfectly still),
+        // and a zero-auth gate drags the command to 0 on every excursion
+        // ("the elevator resetting"), leaving the aircraft with no climb
+        // authority exactly when it needs it. The hard-stop experiment
+        // (auth=0 while misaligned) caused visible STUTTERING during the
+        // roll and was removed. The gate only SOFTENS pitch (min auth 0.4),
+        // so the pull persists through the oscillation.
         float pitchAuth = 1f;
         if (TurnModeUsingRoll)
         {
             float bankGateErr = Mathf.Abs(rollTarget - bankActual);
-            // INVERTED on purpose: auth=0 while MISALIGNED (error beyond the
-            // tolerance — the pilot does not pitch until roll-aligned), ramps
-            // to 1 as the bank closes to within the tolerance. (The first
-            // hard-stop attempt used err/tolerance directly, which is
-            // BACKWARDS: it granted full authority while misaligned and cut
-            // it when aligned — the log showed auth=1.00 in ROLL mode while
-            // the wings swung over.)
-            pitchAuth = 1f - Mathf.Clamp(bankGateErr / RollGateToleranceDeg, 0f, 1f);
+            pitchAuth = Mathf.Max(0.4f, 1f - Mathf.Clamp(bankGateErr / RollGateToleranceDeg, 0f, 0.6f));
         }
         float pitchErr = pitchOffsetDeg;
         // G-LOAD CEILING — INTEGRAL HOLD (no command switching, no easing). The
@@ -1120,15 +1141,9 @@ public partial class Pilot : VehicleComponent
         // non-ceiling command, NOT scaled by a G-derived taper (the taper was
         // a plant feedback loop: command → G → taper → command = the limit
         // cycle). The bank gate still softens the command below the ceiling.
-        // THE GATE WINS: when the bank gate ZEROES the command (misaligned
-        // outside the cone), the hold must NOT resurrect the last command —
-        // the frozen value ignored pitchAuth and kept pitching while the
-        // wings swung over. When gated to 0, the hold is skipped entirely.
-        float gatedTarget;
-        if (gCeiling && pitchAuth > 1e-3f)
-            gatedTarget = !float.IsNaN(_pitchLastCmd) ? _pitchLastCmd : rawCmd * pitchAuth;
-        else
-            gatedTarget = rawCmd * pitchAuth;
+        float gatedTarget = gCeiling
+            ? (!float.IsNaN(_pitchLastCmd) ? _pitchLastCmd : rawCmd * pitchAuth)
+            : rawCmd * pitchAuth;
         // CONE-ENTRY PITCH-RATE CANCELLATION: on the ROLL→YAW edge the pilot
         // first bleeds off the live pitch rate — a stored-up climb that would
         // otherwise carry the nose past the crosshair once the wings go level.
@@ -1259,13 +1274,6 @@ public partial class Pilot : VehicleComponent
             }
             if (!float.IsNaN(_pitchLastCmd))
                 pitchCmd = Mathf.MoveToward(_pitchLastCmd, pitchCmd, CommandRateDegPerSec * dt);
-            // HARD-STOP SNAP: when the bank gate ZEROES the command (the wings
-            // are misaligned outside the cone), the rate limiter would still
-            // ramp the command down at CommandRateDegPerSec — a visible pitch
-            // during the roll. When the gate is fully closed the command is
-            // SNAPPED to 0 instead: no pitch authority at all while misaligned.
-            if (TurnModeUsingRoll && pitchAuth <= 1e-3f)
-                pitchCmd = 0f;
         }
         _pitchLastCmd = pitchCmd;
         // BANK GATE — freeze REMOVED. It bled the integral by pitchErr·dt every
@@ -1433,6 +1441,11 @@ public partial class Pilot : VehicleComponent
         LastPitchCmdDeg = pitchCmd;
         LastRollCmdDeg = rollCmd;
         LastYawCmdDeg = yawCmd;
+
+        // In-game yaw debug for banked turns (see LogYawBankTurnDebug): logs
+        // the heading error, rudder command, yaw rate, gate authority, and
+        // integral every 0.05 s while the bank is past the gate cutoff.
+        LogYawBankTurnDebug(yawErr, yawCmd, yawRate, yawAuth, bankMag, dt);
 
         // In-game pitch debug monitor (see LogPitchDebug): logs the pitch
         // error, command, integral state, G, and rate every 0.25 s.
