@@ -1,0 +1,69 @@
+[gd_scene format=3 uid="uid://ds6v5i1hfh7lq"]
+
+[ext_resource type="PackedScene" uid="uid://i6x5yxj4wvqw" path="res://src/vehicles/Aircraft/airplane.tscn" id="1_g3ebq"]
+[ext_resource type="Script" uid="uid://bcqryrr4bjgee" path="res://src/shared/components/JetEngine.cs" id="3_ac2n5"]
+[ext_resource type="Script" uid="uid://dktjasqgiw32s" path="res://src/shared/components/ComponentStats.cs" id="4_x0lgk"]
+[ext_resource type="Script" uid="uid://bry7wi3sgg024" path="res://src/shared/components/Pilot.cs" id="8_lvmm4"]
+[ext_resource type="Texture2D" uid="uid://bfct8hh1cx2w8" path="res://assets/hud/crosshair.png" id="9_svhwx"]
+[ext_resource type="Texture2D" uid="uid://tw814cj84gum" path="res://assets/hud/heading.png" id="10_mqr10"]
+
+[sub_resource type="Resource" id="Resource_5ruah"]
+script = ExtResource("4_x0lgk")
+Kind = 3
+Label = "J79-Turbojet"
+Mass = 400.0
+MaxThrust = 29000.0
+FuelFlowPerSec = 0.5
+FuelCapacity = 2000.0
+Blades = 0
+metadata/_custom_type_script = "uid://dktjasqgiw32s"
+
+[sub_resource type="BoxShape3D" id="col_shape"]
+size = Vector3(18, 3, 1.5891113)
+
+[sub_resource type="Resource" id="Resource_0t55w"]
+script = ExtResource("4_x0lgk")
+
+[node name="F5E" unique_id=1664919905 instance=ExtResource("1_g3ebq")]
+
+[node name="FlightModel" parent="." index="0" unique_id=771002331]
+BaselineDragCoef = 0.045
+YawAngularDamping = 8.0
+RollAngularDamping = 2.0
+YawStiffness = 0.5
+YawRateDampingRatio = 0.5
+RudderDirectMoment = 2.0
+
+[node name="JetEngine" type="Node3D" parent="." index="1" unique_id=1119743954]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7.36767, -0.048192143, 0.20561954)
+script = ExtResource("3_ac2n5")
+Stats = SubResource("Resource_5ruah")
+metadata/_custom_type_script = "uid://bcqryrr4bjgee"
+
+[node name="Collider" type="CollisionShape3D" parent="." index="2" unique_id=473473201]
+transform = Transform3D(0.8216568, 0, 0, 0, 0.4871019, 0, 0, 0, 1, 0, 0.30384326, 0)
+shape = SubResource("col_shape")
+debug_fill = false
+
+[node name="Pilot" type="Node3D" parent="." index="3" unique_id=1463220739]
+script = ExtResource("8_lvmm4")
+PitchKp = 0.9
+PitchKi = 0.75
+PitchKd = 0.0948
+RollKp = 0.0304
+RollKi = 0.0
+RollKd = 0.2362
+RollBankErrFf = 0.3375
+YawKp = 0.9
+YawKi = 0.4218
+MaxCommandDeg = 45.0
+MaxPitchCommandDeg = 8.0
+CrosshairTexture = ExtResource("9_svhwx")
+HeadingTexture = ExtResource("10_mqr10")
+CrosshairScale = 0.25
+HeadingScale = 0.25
+PivotUp = 5.0
+CommandRateDegPerSec = 60.0
+InConePitchCmdRateBoost = 1.5
+Stats = SubResource("Resource_0t55w")
+metadata/_custom_type_script = "uid://bry7wi3sgg024"

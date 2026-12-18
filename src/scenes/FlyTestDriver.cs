@@ -72,7 +72,7 @@ public partial class FlyTestDriver : Node
 
     public override void _Ready()
     {
-        var scene = AircraftScene ?? GD.Load<PackedScene>("res://src/vehicles/Aircraft/f5e.tscn");
+        var scene = AircraftScene ?? GD.Load<PackedScene>("res://src/vehicles/Aircraft/NATO/f5e.tscn");
         _plane = scene.Instantiate<AirplaneRig>();
         _plane.Position = new Vector3(0f, StartAltitude, 0f);
         _plane.Basis = Basis.Identity;

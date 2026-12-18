@@ -186,6 +186,19 @@ public partial class Pilot : VehicleComponent
     /// the feedback near the target. 0 = pure feedback (old behavior).</summary>
     [Export] public float RollFeedforwardDegPerErr { get; set; } = 0.3f;
 
+    /// <summary>Cap multiplier on the ROLL projection feedforward: the FF is
+    /// capped at <c>RollKp × |err| × RollFfCapMul</c> (≤ N× the P term), so it
+    /// never fights the feedback near the target. 5 = as tuned. Raising it lets
+    /// the FF deliver MORE aileron at large errors (faster initial roll);
+    /// lowering it makes the FF fade earlier. Sweepable via --set RollFfCapMul=N.</summary>
+    [Export] public float RollFfCapMul { get; set; } = 5f;
+
+    /// <summary>P/I gain boost applied to the ROLL feedback loop (1 = as
+    /// tuned). Sweepable via the tuner (--set RollPidBoost=N) so roll-speed
+    /// and tracking-precision candidates can be compared without editing
+    /// the scene.</summary>
+    [Export] public float RollPidBoost { get; set; } = 1f;
+
     /// <summary>Roll TARGET-RATE FEEDFORWARD (deg of aileron per deg/s of bank
     /// target motion): while the nose pitches, the ⊥nose projection of a fixed
     /// crosshair SWEEPS — the bank target moves at a rate, and a pure-feedback
@@ -195,6 +208,21 @@ public partial class Pilot : VehicleComponent
     /// of chasing it. It is a LEAD, not a stiffness: it adds no P-loop gain, so
     /// it can't ring the way a constant hold term did. 0 = off.</summary>
     [Export] public float RollTargetRateFf { get; set; } = 0.25f;
+
+    /// <summary>BANK-ERROR FEEDFORWARD for the WINGS-LEVEL law (the roll
+    /// command the pilot sends after the cone gate releases): deg of aileron
+    /// per deg of bank error, signed toward the level target. WHY this exists:
+    /// the projection FF above is gated on ROLL mode (a large bank DEMAND must
+    /// get an immediate aileron push), so in YAW mode — the wings-level law —
+    /// the only roll authority is the P term (RollKp × error). With the tuned
+    /// RollKp (small, because a big P term oscillates the roll axis) that was
+    /// ~2.5° of aileron at 81° of error: measured live, the wings unwound
+    /// 81.5° → 38° over 2.2 s and never leveled ("the pilot never enters the
+    /// wings-level mode" — the mode DID release, but the wings never got
+    /// there). This term adds real authority to the leveling: at 80° of error
+    /// it commands 16° of aileron, the wings slam level, and the PID still
+    /// trims the arrival. 0 = off (pure feedback, old behavior).</summary>
+    [Export] public float RollBankErrFf { get; set; } = 0.2f;
 
     [ExportGroup("Yaw PID (deg rudder / deg error, Kd per deg/s rate)")]
     /// <summary>Yaw proportional gain (deg of rudder per deg of heading error).</summary>
@@ -597,6 +625,12 @@ public partial class Pilot : VehicleComponent
     // expiry time live on the component so the window survives between
     // control steps; ResetPid clears them. NaN = no counter on that axis.
     private double _coneEntryCancelUntil = 0.0;
+    // Simulation clock (s): accumulated ControlStep dt. The cone-entry counter
+    // window MUST run on this, NOT on Time.GetTicksMsec() — wall-clock time
+    // makes the counter's duration frame-rate dependent (a slow frame eats the
+    // whole window; a fast one doubles it), which made the flytest verdict
+    // non-deterministic (the same build passed and failed on consecutive runs).
+    private double _simTime;
     private float _coneEntryCancelPitch = float.NaN;
     private float _coneEntryCancelRoll = float.NaN;
     private float _coneEntryCancelYaw = float.NaN;
@@ -605,6 +639,23 @@ public partial class Pilot : VehicleComponent
     // the target's motion is (target − prevTarget)/dt, used to LEAD the roll
     // command. Wrap-safe differencing (the target spans ±180°).
     private float _prevRollTarget = float.NaN;
+
+    // Gate LATCH: once the cone-entry release fires (lateral error inside the
+    // cone AND bank converged), the gate STAYS in YAW mode until the lateral
+    // error goes genuinely outside the cone again (cone + band). Without the
+    // latch the turn-through swing re-triggered ROLL mode on every excursion
+    // (measured: ROLL ↔ YAW chattering every 0.1 s while the bank unwound).
+    private bool _gateLatchedYaw;
+
+    // Latch HOLD window (sim time): while it is active the latch survives
+    // turn-through excursions outside the cone. Without a bounded hold the
+    // latch could never clear (the release re-arms it on every excursion);
+    // without the hold the FIRST excursion cleared it and the latch was dead
+    // code (measured: release at 1.5° error, immediate re-ROLL on the next
+    // swing-out — the gate chattered ROLL ↔ YAW and the pilot never entered
+    // the wings-level mode inside the cone).
+    private double _latchHoldUntil;
+    private const double kLatchHoldSec = 1.5;
 
     // Last VALID bank demand (deg): held when the ⊥nose projection degenerates
     // (nose converging on a fixed aim) so the demand can't swing wildly past
@@ -682,6 +733,18 @@ public partial class Pilot : VehicleComponent
         _coneEntryCancelYaw = float.NaN;
         _prevRollTarget = float.NaN;
         _prevBankDemand = float.NaN;
+        _gateLatchedYaw = false;
+        // The latch-hold deadline AND the sim clock MUST be reset TOGETHER:
+        // _simTime accumulates across control steps and is NEVER reset by the
+        // PID integrators, so resetting _latchHoldUntil to 0 while _simTime
+        // keeps growing leaves the latch-hold window (_simTime <
+        // _latchHoldUntil) permanently expired — the latch could never hold,
+        // and a trial run AFTER another one inherited the previous trial's
+        // clock (measured: gate-hold@400 flipped RELEASED ↔ STUCK-ROLL
+        // depending on whether it ran alone or after other trials). Zeroing
+        // both keeps every trial's latch window anchored to ITS OWN start.
+        _latchHoldUntil = 0.0;
+        _simTime = 0.0;
         TurnModeUsingRoll = false;
     }
 
@@ -809,6 +872,7 @@ public partial class Pilot : VehicleComponent
         Engaged = true;
 
         float dt = Mathf.Clamp((float)delta, 1e-4f, 0.1f);
+        _simTime += dt;
         if (rig.Airfoils.Count == 0) return;
 
         // Seed the rate-limit state whenever it's NaN (first engagement, or
@@ -880,29 +944,44 @@ public partial class Pilot : VehicleComponent
         // PROJECTION DEGENERACY GUARD: as the nose CONVERGES on a FIXED aim,
         // the ⊥nose projection SHRINKS toward zero — and near the degenerate
         // point its angle becomes hypersensitive (tiny nose/aim changes swing
-        // it wildly). Measured with a HELD-Steady crosshair: the demand swept
+        // it wildly). Measured with a HELD-steady crosshair: the demand swept
         // +78° → −148° (past inverted) while the aim never moved — the bank
-        // chased a PHANTOM target and drained. When the projection is small
-        // (nose within a few degrees of the aim), HOLD the last valid demand
-        // instead of letting it swing: the bank stays on the achieved turn
-        // until the aim genuinely moves away (the projection grows again).
-        // Threshold: projLen < 0.05 (the projection's magnitude, not squared)
-        // ≈ the nose within ~3° of the aim — small enough to only catch the
-        // degenerate zone, large enough to cover the swing.
-        if (projLenSq < 0.0025f) // 0.05² — projection magnitude below ~0.05
-        {
-            bankDemandDeg = !float.IsNaN(_prevBankDemand) ? _prevBankDemand : 0f;
-        }
-        else
-        {
-            Vector3 projHat = projNose.Normalized();
-            // Signed angle from the WORLD up to the projection, about the nose
-            // axis. + = proj toward LEFT of the world-up.
-            float sinPart = Vector3.Up.Cross(projHat).Dot(nose);
-            float cosPart = Vector3.Up.Dot(projHat);
-            bankDemandDeg = Mathf.RadToDeg(Mathf.Atan2(sinPart, cosPart));
-            _prevBankDemand = bankDemandDeg; // remember the last valid demand
-        }
+        // chased a PHANTOM target and drained, thrashing ±90° and locking the
+        // gate in ROLL mode (the pilot never entered the wings-level mode).
+        // The old guard HARD-HELD the demand below projLen 0.05 (nose within
+        // ~3°) — too narrow: the swing happened in the 0.05–0.3 band. The
+        // guard is now a SMOOTH BLEND across the whole degenerate zone: below
+        // projLen 0.05 the last valid demand is held; between 0.05 and 0.3 the
+        // live demand is blended toward the held value by (1 − t), suppressing
+        // the phantom swing and fading out smoothly as the projection grows.
+        const float kHoldLen = 0.05f, kBlendLen = 0.3f;
+        float projLen = Mathf.Sqrt(projLenSq);
+        float heldDemand = !float.IsNaN(_prevBankDemand) ? _prevBankDemand : 0f;
+        Vector3 projHat = projNose.Normalized();
+        // Signed angle from the WORLD up to the projection, about the nose
+        // axis. + = proj toward LEFT of the world-up.
+        float sinProj = Vector3.Up.Cross(projHat).Dot(nose);
+        float cosProj = Vector3.Up.Dot(projHat);
+        float liveDemand = Mathf.RadToDeg(Mathf.Atan2(sinProj, cosProj));
+        // DEGENERACY GUARD (freeze, not blend): while the projection is small
+        // (the nose CONVERGING on the aim) its angle is hypersensitive — tiny
+        // nose/aim changes swing it wildly (measured: bank target flipping
+        // ±90° every second while the aim held still, the gate locked in ROLL
+        // mode and the pilot never entering the wings-level mode). The OLD
+        // guard blended toward the held demand while REFRESHING the held value
+        // every step — which is mathematically identical to the raw live
+        // demand (it suppressed nothing). The guard now FREEZES: below
+        // kHoldLen the held demand is used AS-IS and NOT refreshed; between
+        // kHoldLen and kBlendLen it is blended toward the live demand by
+        // (1 − t) so the transition out of the degenerate zone is smooth; at
+        // and beyond kBlendLen the live demand is used and the held value is
+        // refreshed (re-anchored for the next degenerate pass). Wrap-safe
+        // (the two can sit on opposite sides of ±180°).
+        float t = Mathf.Clamp((projLen - kHoldLen) / (kBlendLen - kHoldLen), 0f, 1f);
+        float diff = Mathf.PosMod(liveDemand - heldDemand + 180f, 360f) - 180f;
+        bankDemandDeg = heldDemand + diff * t;
+        if (t >= 1f) _prevBankDemand = liveDemand; // healthy: re-anchor
+        // else: frozen — the held demand stays put through the swing
 
         // NOTE: the in-cone BANK HOLD is REMOVED. With an absolute target
         // (demand = angle from world-up), "holding" means freezing the demand
@@ -996,12 +1075,25 @@ public partial class Pilot : VehicleComponent
         // cone edge flips the gate mid-roll, zeroes the bank target, and fights
         // the latch — the aircraft chatters between modes instead of holding.
         // Asymmetric hysteresis: ROLL mode is STICKY — it releases only when
-        // the lateral error drops well inside the cone (cone − hyst), while
-        // engaging requires the error to be clearly outside (cone + hyst).
+        // the lateral error drops well inside the cone (cone − band), while
+        // engaging requires the error to be clearly outside (cone + band).
         // During a turn the lateral error swings through tens of degrees; a
         // symmetric band lets the gate re-trigger on every swing (each flip
         // slams the pitch command 0 ↔ full — "the elevator resetting over and
         // over"). The wide band spans the whole turn swing.
+        //
+        // BANK-CONVERGENCE RELEASE: the lateral error alone can't release the
+        // gate — after cone entry the aircraft keeps turning THROUGH the aim,
+        // so the lateral error swings back OUT past the cone edge and the gate
+        // re-engages ROLL mode while the bank is still levelling (measured:
+        // gate stuck in ROLL for 8+ s with the bank target already 0 and the
+        // bank unwinding 21° → 0° — the pilot never entered the wings-level
+        // mode). Release condition: the lateral error is inside the cone AND
+        // the bank has converged to its target (within RollGateToleranceDeg) —
+        // the roll is DONE, so the wings-level pitch+yaw law can take over
+        // regardless of where the swing takes the lateral error. The bank
+        // target is computed below (0 in YAW mode), so the convergence check
+        // uses the same live demand the roll axis chases.
         float lateralErrDeg = Mathf.Abs(yawOffsetDeg);
 
         // SPEED-SCHEDULED CONE: at high speed the rudder's turning authority
@@ -1020,23 +1112,127 @@ public partial class Pilot : VehicleComponent
                 coneRadius = AimOnRangeDeg * coneScale;
             }
         }
-        // The hysteresis band scales WITH the cone: a fixed ±15° band is far
-        // wider than the 5° cone, so it would swallow the schedule entirely
-        // (the flip threshold stays at cone+15° no matter how small the cone
-        // gets). Scaling it keeps the band proportional to the cone radius.
-        float hyst = Mathf.Max(TurnModeHysteresisDeg, 0f) * 0.5f * coneScale;
+        // The hysteresis band is HALF the exported width on EACH side:
+        // engage at cone + band, release at cone − band. The band must NOT
+        // scale with the (possibly tiny, high-speed) cone radius, AND it must
+        // never exceed the cone radius itself: with the exported 30° band the
+        // half-band is 15° but the cone is only 5° (and shrinks further at
+        // speed), so the release threshold (cone − band) went NEGATIVE —
+        // lateralErrDeg ≥ 0 is ALWAYS above a negative threshold, so the gate
+        // could NEVER leave ROLL mode (the pilot never entered the wings-level
+        // pitch+yaw mode inside the cone). The band is clamped to half the
+        // cone radius, keeping the release threshold at cone/2 > 0 with
+        // proportional hysteresis at any speed.
+        float hystRaw = Mathf.Max(TurnModeHysteresisDeg, 0f) * 0.5f;
+        float hyst = Mathf.Min(hystRaw, coneRadius * 0.5f);
+        // BANK-CONVERGENCE RELEASE (LATCHED): the lateral error alone can't
+        // release the gate — after cone entry the aircraft keeps turning
+        // THROUGH the aim, so the lateral error swings back OUT past the cone
+        // edge and the gate re-engages ROLL mode while the bank is still
+        // levelling (measured: gate stuck in ROLL for 8+ s with the bank
+        // target already 0 and the bank unwinding — the pilot never entered
+        // the wings-level mode). The gate now releases when the lateral error
+        // is inside the cone AND the bank has converged to its target — and
+        // the release LATCHES: once released, the gate stays in YAW mode for
+        // kLatchHoldSec, then until the lateral error goes genuinely OUTSIDE
+        // the cone again (cone + band). WITHOUT THE HOLD the latch was dead
+        // code: it was only consulted in the ROLL branch, but once released
+        // the gate was in the YAW branch, which re-flipped to ROLL on the
+        // FIRST excursion without ever checking the latch (measured: release
+        // fired, the swing-out re-triggered ROLL on the next sample — the
+        // pilot never entered the wings-level mode). The hold survives the
+        // turn-through excursion; after it expires the genuine-outside rule
+        // takes over so the gate can still re-arm for a new maneuver.
+        // Without the latch the swing re-triggered ROLL mode
+        // on every excursion (measured: ROLL ↔ YAW chattering every 0.1 s
+        // while the bank unwound, the bank thrashing ±90°). The demand is the
+        // live ⊥nose projection demand (the value the roll axis chases);
+        // forced targets count as converged (tuner hooks).
+        float lateralErrGate = Mathf.Abs(yawOffsetDeg);
+        bool bankConverged;
+        if (!float.IsNaN(_forcedBankTarget)) bankConverged = true;
+        else
+        {
+            float demandForGate = !float.IsNaN(_prevBankDemand) ? _prevBankDemand : 0f;
+            // The bank error must be inside the tolerance AND DYING: a bank
+            // sweeping THROUGH its target (the turn-through transient) reads
+            // converged at the crossing instant but keeps moving — releasing
+            // there just re-triggers ROLL mode a moment later (measured: gate
+            // stuck in ROLL while the bank unwound 21° → 0°, the pilot never
+            // entering the wings-level mode). The rate check requires the
+            // bank to be settling, not sweeping.
+            bool bankSettling = Mathf.Abs(bankRate) < 15f;
+            bankConverged = Mathf.Abs(demandForGate - bankActual) <= Mathf.Max(RollGateToleranceDeg, 0f) && bankSettling;
+        }
+        // BANK-LEVEL RELEASE: once the bank is genuinely LEVEL (within
+        // RollGateToleranceDeg of horizon) the roll is DONE — the gate
+        // releases to the wings-level pitch+yaw mode REGARDLESS of the
+        // lateral error. The lateral-error threshold alone could never release
+        // a level aircraft: the ⊥nose projection of an aim the nose is turning
+        // through keeps reading a large bank DEMAND (the projection swings as
+        // the nose rotates), so the lateral error never stayed inside the
+        // threshold long enough (measured: gate stuck in ROLL for 8+ s with
+        // the bank target already 0 and the bank levelling — the pilot never
+        // entered the wings-level mode).
+        //
+        // GUARD: the release must only fire when the bank target is
+        // GENUINELY near level — NOT when the target is large and the bank
+        // simply hasn't started moving yet. Without this guard, a roll trial
+        // (demand +90°, bank still 0°) triggers the release IMMEDIATELY:
+        // bankLevel is true (bank is level), the gate latches to YAW, the
+        // bank target is forced to 0, and the roll never starts (measured:
+        // gate flipped ROLL→YAW on the very first frame of a +90° roll step,
+        // latErr 90°, the pilot never rolled). The guard requires the target
+        // itself to be near level: |live demand| <= tolerance. When the
+        // target is large (a genuine bank demand), the release must come
+        // from the bank-convergence check instead (the bank reaches its
+        // target). The live demand is the projection value at hand
+        // (bankDemandDeg), which IS the target the roll axis chases in ROLL
+        // mode (see the roll-target block below).
+        // NOTE: the bank-level release condition was REMOVED — it released
+        // the gate on bank state ALONE, independent of where the nose was
+        // pointing. Live flight showed the gate never entering the wings-level
+        // mode: the bank-level condition fired (or didn't) while the heading
+        // was still far outside the cone, and the bankLevel fallback masked
+        // the real heading condition. The user's requirement is exact:
+        // when the NOSE (heading) enters the cone, switch to wings-level
+        // yaw+pitch. ONLY the heading error gates the release now.
         bool gateRoll;
         if (TurnModeUsingRoll)
         {
-            // In ROLL mode: stay until the lateral error is genuinely back
-            // inside the cone (well below the edge).
-            gateRoll = lateralErrDeg > coneRadius - hyst;
+            // In ROLL mode: release AS SOON AS THE HEADING ENTERS THE CONE —
+            // the wings-level pitch+yaw law takes over. ANTI-CHATTER comes
+            // from the LATCH (held for kLatchHoldSec) plus the asymmetric
+            // band (re-engage only after the hold expires AND the error is
+            // genuinely OUTSIDE cone+band). No bank-state condition: the
+            // bank levels itself under the wings-level law once released.
+            bool insideCone = lateralErrGate <= coneRadius;
+            if (insideCone)
+            {
+                _gateLatchedYaw = true;
+                _latchHoldUntil = _simTime + kLatchHoldSec; // hold through the excursion
+            }
+            else if (_simTime > _latchHoldUntil && lateralErrGate > coneRadius + hyst)
+                _gateLatchedYaw = false; // hold expired AND genuinely outside again
+            gateRoll = !_gateLatchedYaw;
         }
         else
         {
-            // In YAW mode: flip to ROLL only when the lateral error is clearly
-            // outside the cone.
-            gateRoll = lateralErrDeg > coneRadius + hyst;
+            // In YAW mode: the latch HOLDS the gate here too (the old code
+            // ignored it — the first turn-through excursion re-flipped to
+            // ROLL, so the latch never held anything and the pilot never
+            // entered the wings-level mode). Flip to ROLL only when the
+            // latch has EXPIRED and the lateral error is clearly outside
+            // the cone.
+            if (_simTime < _latchHoldUntil)
+                gateRoll = false; // latched: stay in wings-level mode
+            else if (_gateLatchedYaw && lateralErrGate > coneRadius + hyst)
+            {
+                _gateLatchedYaw = false; // hold expired AND genuinely outside again
+                gateRoll = true;
+            }
+            else
+                gateRoll = lateralErrDeg > coneRadius + hyst;
         }
         float gateTarget = gateRoll ? 1f : 0f;
         if (!float.IsNaN(_forcedTurnModeRoll)) gateTarget = _forcedTurnModeRoll;
@@ -1056,7 +1252,7 @@ public partial class Pilot : VehicleComponent
         // not while the rate is still being bled off. A new counter only arms
         // after the previous one has fully expired AND the rate has settled.
         bool counterBusy = _coneEntryCancelUntil > 0.0
-            && Time.GetTicksMsec() / 1000.0 < _coneEntryCancelUntil;
+            && _simTime < _coneEntryCancelUntil;
         bool coneEntryEdge = wasRoll && !TurnModeUsingRoll && CancelPitchRateOnConeEntry && !counterBusy;
 
         // --- Bank targets -----------------------------------------------------
@@ -1171,6 +1367,42 @@ public partial class Pilot : VehicleComponent
         float gatedTarget = gCeiling
             ? (!float.IsNaN(_pitchLastCmd) ? _pitchLastCmd : rawCmd * pitchAuth)
             : rawCmd * pitchAuth;
+        // ADDITIVE CLOSING-RATE BRAKE (the missing "stop pitching in time"):
+        // when the nose is CLOSING on the aim fast enough that its momentum
+        // would carry it PAST the crosshair within the arrival lookahead, an
+        // additive counter proportional to the closing rate is subtracted from
+        // the command. Additive and linear, so it can't ring (unlike the old
+        // multiplicative approach ease). It fires at the G-ceiling TOO — the
+        // hold there freezes the PULL but has no authority to EASE pitch off
+        // during a high-G approach, which left the pilot unable to slow the
+        // pitch down as it approached the target. The brake only opposes motion
+        // that would overshoot, never a steady pull.
+        float brakeCmd = 0f;
+        bool closingOnAim = pitchErr * pitchRate > 0f && Mathf.Abs(pitchRate) > 1e-2f;
+        if (PitchBrakePerRate > 1e-3f && closingOnAim)
+        {
+            float remaining = Mathf.Abs(pitchErr);
+            float predicted = Mathf.Abs(pitchRate) * Mathf.Max(PitchArrivalLookaheadSec, 0f);
+            // Fire ONLY on a genuine arrival: the predicted stop distance must
+            // cover the remaining error. The old proximity-band shortcut fired
+            // the brake as soon as the error was inside 8° — EARLY, while the
+            // pull was still needed — killing the command before arrival so the
+            // nose settled SHORT of the crosshair ("stopping pitch too early").
+            // The brake also CAPPED at the current command magnitude: it may
+            // ease the command toward zero, never reverse it into a push (a
+            // reversed command is an active nose-DOWN input — the worst way to
+            // stop pitching). At the G-ceiling the command HOLD (above) pins
+            // the pull at the achieved value, so the brake's easing still works
+            // there without stalling the pull: the pilot keeps pulling at the
+            // full G limit until the aim is close enough that momentum would
+            // overshoot.
+            if (predicted >= remaining && Mathf.Abs(pitchRate) >= Mathf.Max(PitchBrakeRateThreshold, 0f))
+            {
+                float pullMag = Mathf.Abs(gatedTarget);
+                float mag = Mathf.Min(PitchBrakePerRate * Mathf.Abs(pitchRate), pullMag);
+                brakeCmd = -Mathf.Sign(pitchRate) * mag;
+            }
+        }
         // CONE-ENTRY RATE CANCELLATION (ALL AXES): on the ROLL→YAW edge the
         // pilot FIRST cancels the live angular velocity on EACH axis — a
         // stored-up rotation the aircraft keeps carrying into the wings-level
@@ -1184,8 +1416,17 @@ public partial class Pilot : VehicleComponent
         if (coneEntryEdge)
         {
             float cancelTime = Mathf.Max(ConeEntryCancelSec, 0.05f);
-            // PITCH: the ceiling law wins — no counter at the ceiling.
-            if (!gCeiling && Mathf.Abs(pitchRate) > 1e-2f)
+            // PITCH: the ceiling law wins — no counter at the ceiling. The
+            // counter is a PUSH (nose-down), and the OLD floor (6° of elevator
+            // regardless of rate) commanded a FULL negative-G push on cone
+            // entry even from a modest climb rate — "the pilot pulls massive
+            // negative G and flips out" as the plane neared the cone. The floor
+            // is now GATED on the rate being genuinely fast (≥ 10°/s): a slow
+            // climb gets NO counter at all (the wings-level law takes over
+            // gently), a fast climb gets the proportional counter. The
+            // proportionality (rate/cancelTime) is unchanged — it is what makes
+            // the counter bleed the rate instead of fighting it.
+            if (!gCeiling && Mathf.Abs(pitchRate) >= 10f)
             {
                 float c = -Mathf.Sign(pitchRate) * Mathf.Max(Mathf.Abs(pitchRate) / cancelTime, ConeEntryCancelMinDeg);
                 // CLAMP TO THE FULL COMMAND RANGE, NOT pitchLimit: the counter
@@ -1195,39 +1436,63 @@ public partial class Pilot : VehicleComponent
             }
             else _coneEntryCancelPitch = float.NaN;
             // ROLL: cancel the bank rate (the wings keep rolling into the
-            // wings-level law otherwise).
-            if (Mathf.Abs(bankRate) > 1e-2f)
+            // wings-level law otherwise) — same rate gate (a slow roll needs
+            // no counter; the floor push flipped the wings).
+            if (Mathf.Abs(bankRate) >= 10f)
             {
                 float c = -Mathf.Sign(bankRate) * Mathf.Max(Mathf.Abs(bankRate) / cancelTime, ConeEntryCancelMinDeg);
                 _coneEntryCancelRoll = Mathf.Clamp(c, -MaxCommandDeg, MaxCommandDeg);
             }
             else _coneEntryCancelRoll = float.NaN;
             // YAW: cancel the heading rate (the nose keeps swinging past the
-            // crosshair otherwise).
-            if (Mathf.Abs(yawRate) > 1e-2f)
+            // crosshair otherwise) — same rate gate.
+            if (Mathf.Abs(yawRate) >= 10f)
             {
                 float c = -Mathf.Sign(yawRate) * Mathf.Max(Mathf.Abs(yawRate) / cancelTime, ConeEntryCancelMinDeg);
                 _coneEntryCancelYaw = Mathf.Clamp(c, -MaxCommandDeg, MaxCommandDeg);
             }
             else _coneEntryCancelYaw = float.NaN;
-            _coneEntryCancelUntil = Time.GetTicksMsec() / 1000.0 + ConeEntryCancelSec;
+            _coneEntryCancelUntil = _simTime + ConeEntryCancelSec;
         }
         bool cancelActive = _coneEntryCancelUntil > 0.0
-            && Time.GetTicksMsec() / 1000.0 < _coneEntryCancelUntil;
+            && _simTime < _coneEntryCancelUntil;
+        // COUNTER VALIDITY: a held counter is computed ONCE at the edge from
+        // the rate AT THAT INSTANT — if the rate DIES or FLIPS SIGN before
+        // the window expires, the held counter now OPPOSES nothing and
+        // actively drives the axis the WRONG way (measured: tracking@100 —
+        // the bank rate flipped at the edge, the held −19° counter pushed
+        // the wings from −25° to −150° over the 1 s window, sustained
+        // inversion = DIVERGED). A counter only stays active while its
+        // direction still opposes the live rate; otherwise the PID resumes.
+        bool pitchCounterValid = cancelActive && !float.IsNaN(_coneEntryCancelPitch)
+            && Mathf.Abs(pitchRate) > 1e-2f
+            && Mathf.Sign(_coneEntryCancelPitch) != Mathf.Sign(pitchRate);
+        bool rollCounterValid = cancelActive && !float.IsNaN(_coneEntryCancelRoll)
+            && Mathf.Abs(bankRate) > 1e-2f
+            && Mathf.Sign(_coneEntryCancelRoll) != Mathf.Sign(bankRate);
+        bool yawCounterValid = cancelActive && !float.IsNaN(_coneEntryCancelYaw)
+            && Mathf.Abs(yawRate) > 1e-2f
+            && Mathf.Sign(_coneEntryCancelYaw) != Mathf.Sign(yawRate);
         float pitchCmd;
-        if (cancelActive && !float.IsNaN(_coneEntryCancelPitch) && Mathf.Abs(pitchRate) > 1e-2f)
+        if (pitchCounterValid)
         {
             // CONE-ENTRY COUNTER: applied at FULL magnitude the instant it
             // fires (it is the command that bleeds the rate — ramping it in
             // would let the rate grow while the counter climbs). No snap risk:
             // the counter is computed ONCE at the edge and held for the window,
             // so it doesn't change mid-window; the command simply sits at the
-            // counter value until the window expires or the rate dies.
+            // counter value until the window expires, the rate dies, or the
+            // rate FLIPS SIGN (then the held counter would push the WRONG way
+            // and the PID takes over — see rollCounterValid above).
             pitchCmd = _coneEntryCancelPitch;
         }
         else
         {
-            pitchCmd = gatedTarget;
+            // The brake OPPOSES the closing rate: subtract it from the command.
+            // Sign-flipped so a nose-up pull (positive rate) gets a nose-down
+            // counter; the ceiling hold can't block it (it only freezes the
+            // PULL side — this is the EASE side).
+            pitchCmd = Mathf.Clamp(gatedTarget + brakeCmd, -MaxCommandDeg, MaxCommandDeg);
             // ===== INTEGRAL ANT I-WINDUP (the textbook anti-windup) =====
             // The PID's OWN integral is the "stop at the target" mechanism:
             // when the nose is approaching, the integral must NOT keep
@@ -1243,7 +1508,9 @@ public partial class Pilot : VehicleComponent
             //    drains as the nose arrives, so the command eases off IN TIME
             //    and the momentum lands the nose ON the crosshair.
             // The G-ceiling freeze above is untouched (the ceiling law wins);
-            // the approach mechanisms only act BELOW the ceiling.
+            // the approach mechanisms only act BELOW the ceiling — the bleed
+            // would drain the stored pull while the pilot is locked at the
+            // G limit, easing the command off before the cone is reached.
             if (!gCeiling)
             {
                 bool closing = pitchErr * pitchRate > 0f;
@@ -1268,7 +1535,22 @@ public partial class Pilot : VehicleComponent
                 }
             }
             if (!float.IsNaN(_pitchLastCmd))
-                pitchCmd = Mathf.MoveToward(_pitchLastCmd, pitchCmd, CommandRateDegPerSec * dt);
+            {
+                // IN-CONE PITCH PRIORITY: inside the cone (YAW mode) the
+                // elevator may slew faster than the general rate limit — the
+                // limiter state is SHARED between modes, so a ROLL-mode slew
+                // lagging behind the demand would otherwise keep the pitch
+                // command crawling after the cone releases. The boost is
+                // ERROR-PROPORTIONAL: full authority on a large error (snappy
+                // initial response), tapering to 1 as the error closes (no
+                // slew-rate ringing near the target — a uniform boost caused
+                // exactly that at high speed: measured, the arrivals at
+                // 200–400 m/s got WORSE while the ring grew).
+                float rate = CommandRateDegPerSec;
+                if (!TurnModeUsingRoll && InConePitchCmdRateBoost > 1f)
+                    rate *= 1f + (InConePitchCmdRateBoost - 1f) * Mathf.Clamp(Mathf.Abs(pitchErr) / InConeBoostErrDeg, 0f, 1f);
+                pitchCmd = Mathf.MoveToward(_pitchLastCmd, pitchCmd, rate * dt);
+            }
         }
         _pitchLastCmd = pitchCmd;
         // BANK GATE — freeze REMOVED. It bled the integral by pitchErr·dt every
@@ -1300,6 +1582,8 @@ public partial class Pilot : VehicleComponent
         float rollFf = 0f;
         if (TurnModeUsingRoll)
         {
+            // PROJECTION FF (ROLL mode only): aileron proportional to the
+            // bank DEMAND so the wings slam over immediately.
             // FF magnitude: proportional to the demanded bank, capped by how
             // much aileron the remaining error can still use (so it never
             // fights the feedback near the target). The OLD cap (RollKp ×
@@ -1309,7 +1593,7 @@ public partial class Pilot : VehicleComponent
             // is now 5× the P term, so the FF persists through small errors
             // (it keeps the wings over) without overpowering the feedback.
             float ffRaw = Mathf.Abs(rollTarget) * RollFeedforwardDegPerErr;
-            float ffCap = RollKp * Mathf.Abs(rollErr) * 5f; // ≤ 5× the P term
+            float ffCap = RollKp * Mathf.Abs(rollErr) * RollFfCapMul; // ≤ N× the P term
             float ffMag = Mathf.Min(ffRaw, ffCap);
             // SIGN: follow the WRAP-SAFE ERROR's direction (the short way
             // round), NOT the target's sign — Sign(target) is wrong when the
@@ -1317,12 +1601,33 @@ public partial class Pilot : VehicleComponent
             // way is +148°, but Sign(target) pushed −, fighting the PID).
             rollFf = Mathf.Sign(rollErr) * ffMag;
         }
+        else if (RollBankErrFf > 1e-3f)
+        {
+            // BANK-ERROR FF (YAW mode = the wings-level law): the projection FF
+            // above is intentionally ROLL-mode-only (it pushes toward a large
+            // bank DEMAND). But after the cone releases, the wings must level
+            // under a target of 0 — and with the small tuned RollKp that left
+            // only ~2.5° of aileron at 80° of error, so the wings crawled
+            // (measured live: 81.5° → 38° over 2.2 s, never level). This term
+            // adds the leveling authority: deg of aileron per deg of bank
+            // error, signed toward the level target, so the wings slam level
+            // while the PID trims the arrival. The projection FF is still
+            // gated off in YAW mode — this FF IS the leveling push. NO error
+            // cap here: the cap on the PROJECTION FF exists to stop it
+            // fighting the feedback near a moving target, but the leveling
+            // target is 0 and the error IS the authority — capping by the
+            // P term would shrink the FF below the P term (RollKp 0.03 →
+            // cap 0.15×err < FF 0.2×err) and the wings would still crawl.
+            // The total is still clamped to MaxCommandDeg downstream, and
+            // the P term trims the arrival, so no oscillation risk.
+            rollFf = Mathf.Sign(rollErr) * Mathf.Abs(rollErr) * RollBankErrFf;
+        }
         // The FF is added BEFORE the rate limiter (via the dummy-lastCmd
         // pattern) so the total roll command ramps smoothly — adding it AFTER
         // snapped the ailerons 0 ↔ full whenever the gate engaged ROLL mode.
         float dummyRollLast = float.NaN;
         float rollPid = RateDampedPi(ref _rollInt, ref dummyRollLast,
-            rollErr, bankRate, dt, RollKp, RollKi, RollKd,
+            rollErr, bankRate, dt, RollKp * RollPidBoost, RollKi * RollPidBoost, RollKd,
             MaxCommandDeg, 0f); // no internal rate limit
         // TARGET-RATE FEEDFORWARD: while the nose pitches, the ⊥nose projection
         // of a fixed crosshair SWEEPS — the bank target moves at a rate, and a
@@ -1350,7 +1655,7 @@ public partial class Pilot : VehicleComponent
         // CONE-ENTRY ROLL-RATE COUNTER: while the window is active and the
         // bank rate is alive, the counter REPLACES the roll command (the
         // wings stop rolling instead of carrying into the wings-level law).
-        if (cancelActive && !float.IsNaN(_coneEntryCancelRoll) && Mathf.Abs(bankRate) > 1e-2f)
+        if (rollCounterValid)
             rollCmd = _coneEntryCancelRoll;
         else if (!float.IsNaN(_rollLastCmd))
             rollCmd = Mathf.MoveToward(_rollLastCmd, rollTargetCmd, CommandRateDegPerSec * dt);
@@ -1441,13 +1746,26 @@ public partial class Pilot : VehicleComponent
         float rateFbScale = yawAuth;
         if (Mathf.Abs(yawAuth) >= YawBankTurnMinAuth - 1e-3f)
             rateFbScale = Mathf.Lerp(YawBankTurnMinAuth, 1f, YawRateFbFloorBoost);
+        // IN-CONE YAW BOOST: inside the cone (YAW mode) the rudder's P/D
+        // gains get a boost on top of the speed schedule. The boost is
+        // ERROR-PROPORTIONAL: full authority on a large error (snappy
+        // initial response), tapering to 1 as the error closes (no
+        // slew-rate ringing near the target — a uniform boost caused exactly
+        // that at high speed: measured, the arrivals at 200–400 m/s got
+        // WORSE while the ring grew). The command rate limit is NOT boosted
+        // here (it shares _yawLastCmd with ROLL mode, same shared-limiter
+        // problem as pitch; the P/D boost already delivers the response
+        // sooner).
+        float yawBoost = 1f;
+        if (!TurnModeUsingRoll && InConeYawBoost > 1f)
+            yawBoost = 1f + (InConeYawBoost - 1f) * Mathf.Clamp(Mathf.Abs(yawErr) / Mathf.Max(InConeBoostErrDeg, 1e-3f), 0f, 1f);
         float yawCmd = RateDampedPi(ref _yawInt, ref _yawLastCmd,
-            yawErr, yawRate * rateFbScale, dt, YawKp * sched, YawKi * schedKi, YawKd * sched,
+            yawErr, yawRate * rateFbScale, dt, YawKp * sched * yawBoost, YawKi * schedKi, YawKd * sched * yawBoost,
             MaxCommandDeg, CommandRateDegPerSec);
         // CONE-ENTRY YAW-RATE COUNTER: while the window is active and the yaw
         // rate is alive, the counter REPLACES the yaw command (the nose stops
         // swinging instead of carrying past the crosshair).
-        if (cancelActive && !float.IsNaN(_coneEntryCancelYaw) && Mathf.Abs(yawRate) > 1e-2f)
+        if (yawCounterValid)
             yawCmd = _coneEntryCancelYaw;
 
         // Relay overrides (offline tuner auto-tune) win over the PID outputs.
@@ -1476,6 +1794,36 @@ public partial class Pilot : VehicleComponent
     /// Kept writable for the offline step-probe tuner; not part of the normal
     /// tuning surface (the nine PID gains above are).</summary>
     [Export] public float CommandRateDegPerSec { get; set; } = 180f;
+
+    /// <summary>IN-CONE PITCH PRIORITY: inside the cone (YAW mode) the pitch
+    /// command ramps faster than the general CommandRateDegPerSec. Rationale:
+    /// the command rate limit was set to stop the elevator limit-cycling a
+    /// misaligned double-integrator — but the limiter state (_pitchLastCmd) is
+    /// SHARED between modes, so a ROLL-mode slew that lags behind the demand
+    /// makes the pitch command climb at only CommandRateDegPerSec even after
+    /// the cone releases ("the pilot struggles once it's in the cone"). The
+    /// boost lifts the slew on the pitch axis in YAW mode only; the lagging
+    /// limiter catches up quickly. 1 = no boost; the tuner scales it
+    /// (1.5/2/3 are the meaningful range).</summary>
+    [Export] public float InConePitchCmdRateBoost { get; set; } = 1f;
+
+    /// <summary>IN-CONE YAW BOOST: inside the cone (YAW mode) the rudder's
+    /// P/D gains are multiplied by this factor ON TOP of the speed schedule.
+    /// Rationale: the speed schedule (sched = (vRef/v)²) deliberately SOFTENS
+    /// the rudder at high speed to prevent the plant limit-cycle — but inside
+    /// the cone the aircraft is bank-level and the aim is close, so a
+    /// firmer rudder lands the nose on the crosshair sooner without the
+    /// wobble the schedule was built to prevent ("the pilot struggles once
+    /// it's in the cone"). The integral is NOT boosted (it holds trim
+    /// authority against the weathercock moment either way). 1 = no boost;
+    /// the tuner scales it (1.5/2/3 are the meaningful range).</summary>
+    [Export] public float InConeYawBoost { get; set; } = 1f;
+
+    /// <summary>ERROR SCALE for the in-cone boosts (deg): the boost reaches
+    /// full strength at this error and tapers linearly to 1 as the error
+    /// closes to zero. Keeps the snappy initial response without the
+    /// near-target ringing a uniform boost induces.</summary>
+    [Export] public float InConeBoostErrDeg { get; set; } = 8f;
 
     /// <summary>Project <paramref name="aim"/> onto the plane normal to
     /// <paramref name="axisRef"/> and return the signed angle (deg) from

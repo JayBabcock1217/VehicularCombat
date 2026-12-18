@@ -84,7 +84,14 @@ public partial class CameraRig : Node3D
 
     public override void _Ready()
     {
-        _cam = new Camera3D { Name = "Camera3D", Current = true, Fov = 72f, Position = new Vector3(0f, IdleHeight, -OrbitDistance) };
+        // FAR = 50000 m: the safe maximum for Godot's Forward+ renderer. The
+        // projection matrix breaks when far/near exceeds ~1e6 (float32
+        // precision — culling fails, black screen). With the default near
+        // plane (0.05 m), far must stay ≤ ~50000 m. 50 km covers the 10×10 km
+        // field with margin. (The aim/HUD rays are drawn at 1,000,000 m but
+        // they are PROJECTED, not rendered — the far plane only culls rendered
+        // geometry.)
+        _cam = new Camera3D { Name = "Camera3D", Current = true, Fov = 72f, Far = 50000f, Position = new Vector3(0f, IdleHeight, -OrbitDistance) };
         AddChild(_cam);
         _target = new Node3D { Name = "TargetProxy" };
         AddChild(_target);

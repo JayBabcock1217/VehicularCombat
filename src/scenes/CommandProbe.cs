@@ -22,7 +22,7 @@ public partial class CommandProbe : Node
 
     public override void _Ready()
     {
-        var scene = GD.Load<PackedScene>("res://src/vehicles/Aircraft/f5e.tscn");
+        var scene = GD.Load<PackedScene>("res://src/vehicles/Aircraft/NATO/f5e.tscn");
         _plane = scene.Instantiate<AirplaneRig>();
         AddChild(_plane);
         _fm = _plane.GetNodeOrNull<FlightModel>("FlightModel");

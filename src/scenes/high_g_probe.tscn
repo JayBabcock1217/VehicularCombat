@@ -1,0 +1,12 @@
+[gd_scene format=3 uid="uid://highgprobe01"]
+
+[ext_resource type="Script" uid="uid://bfcgfpnfj62oq" path="res://src/scenes/HighGProbeDriver.cs" id="1_driver"]
+[ext_resource type="PackedScene" uid="uid://dga7anfgviuu" path="res://src/vehicles/Aircraft/NATO/f5e.tscn" id="2_jet"]
+
+[node name="HighGProbe" type="Node"]
+script = ExtResource("1_driver")
+AircraftScene = ExtResource("2_jet")
+StartSpeed = 200.0
+AimElevationDeg = 25.0
+ApproachStartSec = 5.0
+DurationSec = 30.0
