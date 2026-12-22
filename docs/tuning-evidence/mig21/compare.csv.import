@@ -1,0 +1,19 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://cblpiebt8i067"
+
+[deps]
+
+files=["res://docs/tuning-evidence/mig21/compare.score.translation", "res://docs/tuning-evidence/mig21/compare.score.translation", "res://docs/tuning-evidence/mig21/compare.score.translation", "res://docs/tuning-evidence/mig21/compare.ss.translation", "res://docs/tuning-evidence/mig21/compare.ss.translation", "res://docs/tuning-evidence/mig21/compare.over.translation", "res://docs/tuning-evidence/mig21/compare.over.translation", "res://docs/tuning-evidence/mig21/compare.ring.translation", "res://docs/tuning-evidence/mig21/compare.ring.translation", "res://docs/tuning-evidence/mig21/compare.g.translation", "res://docs/tuning-evidence/mig21/compare.g.translation", "res://docs/tuning-evidence/mig21/compare.rise.translation", "res://docs/tuning-evidence/mig21/compare.rise.translation"]
+
+source_file="res://docs/tuning-evidence/mig21/compare.csv"
+dest_files=["res://docs/tuning-evidence/mig21/compare.score.translation", "res://docs/tuning-evidence/mig21/compare.score.translation", "res://docs/tuning-evidence/mig21/compare.score.translation", "res://docs/tuning-evidence/mig21/compare.ss.translation", "res://docs/tuning-evidence/mig21/compare.ss.translation", "res://docs/tuning-evidence/mig21/compare.over.translation", "res://docs/tuning-evidence/mig21/compare.over.translation", "res://docs/tuning-evidence/mig21/compare.ring.translation", "res://docs/tuning-evidence/mig21/compare.ring.translation", "res://docs/tuning-evidence/mig21/compare.g.translation", "res://docs/tuning-evidence/mig21/compare.g.translation", "res://docs/tuning-evidence/mig21/compare.rise.translation", "res://docs/tuning-evidence/mig21/compare.rise.translation"]
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true

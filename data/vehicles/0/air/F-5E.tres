@@ -5,5 +5,5 @@
 [resource]
 script = ExtResource("1_4sqd8")
 Name = "F-5E"
-Scene = NodePath("res://src/vehicles/Aircraft/f5e.tscn")
+Scene = NodePath("res://src/vehicles/Aircraft/NATO/f5e.tscn")
 metadata/_custom_type_script = "uid://caehdahfx48it"

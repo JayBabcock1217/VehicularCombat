@@ -5,11 +5,11 @@ namespace VehicularCombat;
 
 /// <summary>Headless diagnostic probe. Phases:
 ///   0 (t&lt;2s):  level flight, aim ahead.
-///   1 (2–6s):    aim 60° RIGHT — the aircraft rolls onto the bank.
-///   2 (6–14s):   aim 60° right + 30° UP — the aircraft must HOLD the bank
-///                while it pitches up. This is the bank-hold-under-pitch test.
-/// Tracks bank target vs actual, the raw bank demand, the gate mode, and the
-/// pitch command every 0.25 s so we can see exactly what drags the bank.
+///   1 (2–6s):    aim 3° right — inside the cone (wings-level pitch+yaw).
+///   2 (6–10s):   hold 3° right, add 10° up.
+///   3 (10–14s):  aim 45° right — the aircraft rolls onto the bank.
+///   4 (14–20s):  aim 45° right + 30° up — bank-hold-under-pitch test.
+/// The only log is the pilot's [BANKHOLD] trace (tgt vs act while banked).
 /// Run: godot --headless res://src/scenes/command_probe.tscn</summary>
 public partial class CommandProbe : Node
 {
@@ -17,7 +17,6 @@ public partial class CommandProbe : Node
     private FlightModel _fm;
     private Pilot _pilot;
     private float _t;
-    private float _nextPrint;
     private float _peakG;
 
     public override void _Ready()
@@ -42,7 +41,6 @@ public partial class CommandProbe : Node
         // disagrees with the game (it did: probe stable, game limit-cycling).
         _fm.ThrottleTarget = 1.0f;
         _fm.SetState(new Vector3(0f, 500f, 0f), new Vector3(300f, 0f, 0f), Basis.Identity);
-        GD.Print($"[PROBE] bank-hold test: Kp={_pilot.PitchKp} Ki={_pilot.PitchKi} Kd={_pilot.PitchKd} MaxG={_pilot.MaxLoadFactorG} MaxBank={_pilot.MaxBankDeg}");
     }
 
     public override void _Process(double delta)
@@ -68,7 +66,7 @@ public partial class CommandProbe : Node
         else if (_t < 6f) { lat = 3f; elev = 0f; phase = "IN-CONE-YAW"; }
         else if (_t < 10f) { lat = 3f; elev = 10f; phase = "IN-CONE+PITCH"; }
         else if (_t < 14f) { lat = 45f; elev = 0f; phase = "ROLL "; }
-        else { lat = 45f; elev = 30f; phase = "BANK+PITCH"; }
+        else { lat = 45f; elev = 60f; phase = "BANK+PITCH"; }
         float latRad = Mathf.DegToRad(lat);
         float elevRad = Mathf.DegToRad(elev);
         Vector3 aim = new Vector3(
@@ -81,21 +79,5 @@ public partial class CommandProbe : Node
         foreach (var af in _plane.Airfoils) af.ManualStep(1f / 240f);
         _pilot.ManualStep(1f / 240f);
         _peakG = Mathf.Max(_peakG, _fm.LoadFactorG);
-
-        if (_t >= _nextPrint)
-        {
-            _nextPrint += 0.25f;
-            float noseElev = Mathf.RadToDeg(Mathf.Asin(_fm.Attitude.X.Y));
-            Vector3 nose = _fm.Attitude.X.Normalized();
-            float headingDeg = Mathf.RadToDeg(Mathf.Atan2(-nose.Z, nose.X));
-            float rollErr = _pilot.DebugBankTargetDeg - _pilot.DebugBankActualDeg;
-            float yawRate = Mathf.RadToDeg(_fm.AngularVelocity.Y);
-            GD.Print($"[PROBE {phase} t={_t:F2}s] bank={_pilot.DebugBankActualDeg,7:F1}° tgt={_pilot.DebugBankTargetDeg,7:F1}° err={rollErr,6:F1}° demand={_pilot.DebugBankDemandDeg,7:F1}° mode={(_pilot.DebugTurnModeWeight > 0.5f ? "ROLL" : "YAW")} rCmd={_pilot.LastRollCmdDeg,6:F1}° bRate={_pilot.DebugBankRateDegPerSec,7:F1}°/s | noseElev={noseElev,6:F1}° noseHdg={headingDeg,6:F1}° yawErr={_pilot.DebugYawOffsetDeg,6:F1}° pCmd={_pilot.LastPitchCmdDeg,6:F1}° pInt={_pilot.DebugPitchIntegral,6:F1} pP={_pilot.DebugPitchCmdP,5:F1} pI={_pilot.DebugPitchCmdI,5:F1} pD={_pilot.DebugPitchCmdD,5:F1} pRate={_pilot.DebugPitchRateDegPerSec,7:F1}°/s yCmd={_pilot.LastYawCmdDeg,6:F1}° yRate={yawRate,6:F1}°/s G={_fm.LoadFactorG:F2} spd={_fm.Velocity.Length():F0}");
-        }
-    }
-
-    public override void _ExitTree()
-    {
-        GD.Print($"[PROBE] peakG={_peakG:F2}");
     }
 }

@@ -1,10 +1,12 @@
 [gd_scene format=3 uid="uid://bvw4frfs1j1pa"]
 
 [ext_resource type="Script" uid="uid://bmsjbjn53faf3" path="res://src/scenes/AircraftTestDriver.cs" id="1_driver"]
-[ext_resource type="PackedScene" uid="uid://dga7anfgviuu" path="res://src/vehicles/Aircraft/NATO/f5e.tscn" id="2_om1ir"]
+[ext_resource type="PackedScene" uid="uid://ds6v5i1hfh7lq" path="res://src/vehicles/Aircraft/WTO/MiG-21.tscn" id="2_om1ir"]
 
 [node name="AircraftTest" type="Node" unique_id=966337604]
 script = ExtResource("1_driver")
 AircraftScene = ExtResource("2_om1ir")
 SpawnVelocity = Vector3(300, 0, 0)
-DebugBeamThickness = 0.7999999999999999
+DebugBeamLength = 20000.0
+DebugBeamThickness = 0.5
+PitchLogHz = 10.0

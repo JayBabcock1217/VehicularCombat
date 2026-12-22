@@ -203,8 +203,7 @@ public partial class FlyTestDriver : Node
                  $"pitch={_pilot.LastPitchCmdDeg:F1}° roll={_pilot.LastRollCmdDeg:F1}° " +
                  $"yaw={_pilot.LastYawCmdDeg:F1}° {SurfacesSummary()} " +
                  $"axis[pErr={_pilot.DebugPitchOffsetDeg:F1} rErr={_pilot.DebugRollOffsetDeg:F1} yErr={_pilot.DebugYawOffsetDeg:F1} " +
-                 $"roll={_pilot.DebugRollTargetDeg:F1}° bank={_pilot.DebugBankActualDeg:F1}° " +
-                 $"mode={(_pilot.DebugTurnModeWeight > 0.5f ? "ROLL" : "YAW")}({_pilot.DebugTurnModeWeight:F2}) " +
+                 $"bank={_pilot.DebugBankActualDeg:F1}° " +
                  $"pRate={_pilot.DebugPitchRateDegPerSec:F1} bRate={_pilot.DebugBankRateDegPerSec:F1}] " +
                  $"engaged={_pilot.Engaged} grounded={_fm.Grounded}");
     }

@@ -16,3 +16,6 @@ obj/
 
 # Blender auto-backup files
 *.blend1
+
+# Large autotune logs (evidence snapshots, kept locally)
+docs/tuning-evidence/logs/*.log

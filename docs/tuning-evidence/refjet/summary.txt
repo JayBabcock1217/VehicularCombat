@@ -1,0 +1,20 @@
+baseline TOTAL = 6080.631
+optimized TOTAL = 92.346
+delta = -5988.285
+trials = 36
+diverged trials = ['combined@100', 'combined@200', 'combined@300', 'gate-hold@400', 'reversal@100', 'reversal@200']
+
+improvements (score delta < -0.05):
+  combined@100         1000.000 ->    2.000 (-998.000)
+  combined@200         1000.000 ->    2.000 (-998.000)
+  combined@300         1000.000 ->    2.000 (-998.000)
+  gate-hold@400        1000.000 ->    2.000 (-998.000)
+  reversal@100         1000.000 ->    2.000 (-998.000)
+  reversal@200         1000.000 ->    2.000 (-998.000)
+  pitch-step@200          3.783 ->    3.452 (-0.331)
+  gate-hold@200           2.000 ->    1.787 (-0.213)
+  pull-hard@400           3.675 ->    3.567 (-0.108)
+
+regressions (score delta > +0.05):
+  pull-hard@300           3.733 ->    4.000 (+0.267)
+  pitch-step@400          3.225 ->    3.325 (+0.100)

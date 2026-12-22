@@ -1,0 +1,458 @@
+[gd_scene format=3 uid="uid://ds6v5i1hfh7lq"]
+
+[ext_resource type="PackedScene" uid="uid://i6x5yxj4wvqw" path="res://src/vehicles/Aircraft/airplane.tscn" id="1_g3ebq"]
+[ext_resource type="Script" uid="uid://bcqryrr4bjgee" path="res://src/shared/components/JetEngine.cs" id="3_ac2n5"]
+[ext_resource type="Script" uid="uid://dktjasqgiw32s" path="res://src/shared/components/ComponentStats.cs" id="4_x0lgk"]
+[ext_resource type="PackedScene" uid="uid://dm07ygd0x048a" path="res://Blender/ExportedModels/Vehicles/Aircraft/MiG-21.glb" id="7_h47lu"]
+[ext_resource type="Script" uid="uid://cfit4w4c6v56" path="res://src/shared/components/Airfoil.cs" id="8_60qgi"]
+[ext_resource type="Script" uid="uid://bry7wi3sgg024" path="res://src/shared/components/Pilot.cs" id="8_lvmm4"]
+[ext_resource type="Script" uid="uid://720pt2r1sr70" path="res://src/shared/components/AirfoilPolar.cs" id="9_8yfox"]
+[ext_resource type="Texture2D" uid="uid://bfct8hh1cx2w8" path="res://assets/hud/crosshair.png" id="9_svhwx"]
+[ext_resource type="Script" uid="uid://xbv08o612bbr" path="res://src/shared/components/AirfoilControlSurface.cs" id="10_8yfox"]
+[ext_resource type="Texture2D" uid="uid://tw814cj84gum" path="res://assets/hud/heading.png" id="10_mqr10"]
+[ext_resource type="Script" uid="uid://c4yex6k2bxdjx" path="res://src/shared/components/CenterOfMass.cs" id="11_dpqu8"]
+
+[sub_resource type="Resource" id="Resource_5ruah"]
+script = ExtResource("4_x0lgk")
+Kind = 3
+Label = "R-25-300-Turbojet"
+Mass = 1212.0
+MaxThrust = 69600.0
+FuelFlowPerSec = 2.2
+FuelCapacity = 2225.0
+Blades = 0
+metadata/_custom_type_script = "uid://dktjasqgiw32s"
+
+[sub_resource type="BoxShape3D" id="col_shape"]
+size = Vector3(18, 3, 1.5891113)
+
+[sub_resource type="Resource" id="Resource_0t55w"]
+script = ExtResource("4_x0lgk")
+
+[sub_resource type="Curve" id="Curve_dpqu8"]
+_limits = [0.0, 0.5, -15.0, 25.0]
+_data = [Vector2(-15, 0.095), 0.0, 0.0, 0, 0, Vector2(-10, 0.048), 0.0, 0.0, 0, 0, Vector2(-5, 0.023), 0.0, 0.0, 0, 0, Vector2(0, 0.022), 0.0, 0.0, 0, 0, Vector2(5, 0.042), 0.0, 0.0, 0, 0, Vector2(10, 0.084), 0.0, 0.0, 0, 0, Vector2(13, 0.12), 0.0, 0.0, 0, 0, Vector2(15, 0.13), 0.0, 0.0, 0, 0, Vector2(18, 0.22), 0.0, 0.0, 0, 0, Vector2(22, 0.28), 0.0, 0.0, 0, 0, Vector2(25, 0.3), 0.0, 0.0, 0, 0]
+point_count = 11
+
+[sub_resource type="Curve" id="Curve_ikkhl"]
+_limits = [-1.5, 2.0, -15.0, 25.0]
+_data = [Vector2(-15, -1.28), 0.0, 0.0, 0, 0, Vector2(-10, -0.8), 0.0, 0.0, 0, 0, Vector2(-5, -0.3), 0.0, 0.0, 0, 0, Vector2(0, 0.2), 0.0, 0.0, 0, 0, Vector2(5, 0.7), 0.0, 0.0, 0, 0, Vector2(10, 1.2), 0.0, 0.0, 0, 0, Vector2(13, 1.49), 0.0, 0.0, 0, 0, Vector2(15, 1.55), 0.0, 0.0, 0, 0, Vector2(18, 1.1), 0.0, 0.0, 0, 0, Vector2(22, 0.75), 0.0, 0.0, 0, 0, Vector2(25, 0.55), 0.0, 0.0, 0, 0]
+point_count = 11
+
+[sub_resource type="Resource" id="Resource_uyywg"]
+script = ExtResource("9_8yfox")
+ClCurve = SubResource("Curve_ikkhl")
+CdCurve = SubResource("Curve_dpqu8")
+
+[sub_resource type="Resource" id="Resource_60qgi"]
+script = ExtResource("10_8yfox")
+Label = "Aileron"
+Kind = 2
+ChordStart = 0.0
+ChordEnd = 0.3
+SpanStart = 0.5
+MaxDeflectionDeg = 30.0
+MinDeflectionDeg = -30.0
+ServoRateDegPerSec = 180.0
+PilotAxis = 2
+metadata/_custom_type_script = "uid://xbv08o612bbr"
+
+[sub_resource type="Resource" id="Resource_n15fl"]
+script = ExtResource("4_x0lgk")
+Kind = 1
+Label = "Wing"
+Mass = 500.0
+Area = 23.0
+AspectRatio = 2.2
+ClMax = 1.4
+CdZero = 0.022
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_dabwo"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_h53ui"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_3ak3j"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_c0852"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_2jywv"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_j8p5o"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_biaii"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_1hknq"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="Curve" id="Curve_8yfox"]
+_limits = [0.0, 0.5, -15.0, 25.0]
+_data = [Vector2(-15, 0.095), 0.0, 0.0, 0, 0, Vector2(-10, 0.048), 0.0, 0.0, 0, 0, Vector2(-5, 0.023), 0.0, 0.0, 0, 0, Vector2(0, 0.022), 0.0, 0.0, 0, 0, Vector2(5, 0.042), 0.0, 0.0, 0, 0, Vector2(10, 0.084), 0.0, 0.0, 0, 0, Vector2(13, 0.12), 0.0, 0.0, 0, 0, Vector2(15, 0.13), 0.0, 0.0, 0, 0, Vector2(18, 0.22), 0.0, 0.0, 0, 0, Vector2(22, 0.28), 0.0, 0.0, 0, 0, Vector2(25, 0.3), 0.0, 0.0, 0, 0]
+point_count = 11
+
+[sub_resource type="Curve" id="Curve_uyywg"]
+_limits = [-1.5, 2.0, -15.0, 25.0]
+_data = [Vector2(-15, -1.28), 0.0, 0.0, 0, 0, Vector2(-10, -0.8), 0.0, 0.0, 0, 0, Vector2(-5, -0.3), 0.0, 0.0, 0, 0, Vector2(0, 0.2), 0.0, 0.0, 0, 0, Vector2(5, 0.7), 0.0, 0.0, 0, 0, Vector2(10, 1.2), 0.0, 0.0, 0, 0, Vector2(13, 1.49), 0.0, 0.0, 0, 0, Vector2(15, 1.55), 0.0, 0.0, 0, 0, Vector2(18, 1.1), 0.0, 0.0, 0, 0, Vector2(22, 0.75), 0.0, 0.0, 0, 0, Vector2(25, 0.55), 0.0, 0.0, 0, 0]
+point_count = 11
+
+[sub_resource type="Resource" id="Resource_dabwo"]
+script = ExtResource("9_8yfox")
+ClCurve = SubResource("Curve_uyywg")
+CdCurve = SubResource("Curve_8yfox")
+
+[sub_resource type="Resource" id="Resource_8yfox"]
+script = ExtResource("10_8yfox")
+Label = "Elevator"
+Kind = 3
+ChordStart = 0.0
+MinDeflectionDeg = -25.0
+ServoRateDegPerSec = 180.0
+PilotAxis = 1
+EffectSign = -1.0
+VisualSign = -1.0
+metadata/_custom_type_script = "uid://xbv08o612bbr"
+
+[sub_resource type="Resource" id="Resource_h53ui"]
+script = ExtResource("4_x0lgk")
+Kind = 1
+Label = "Tailplane"
+Mass = 300.0
+Area = 6.5
+AspectRatio = 2.5
+ClMax = 1.4
+CdZero = 0.022
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_c0852"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_2jywv"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_j8p5o"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_biaii"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_1hknq"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_uye1q"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_xmah0"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_40u1s"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="Curve" id="Curve_n15fl"]
+_limits = [0.0, 0.5, -25.0, 25.0]
+_data = [Vector2(-25, 0.3), 0.0, 0.0, 0, 0, Vector2(-22, 0.22), 0.0, 0.0, 0, 0, Vector2(-18, 0.12), 0.0, 0.0, 0, 0, Vector2(-15, 0.08), 0.0, 0.0, 0, 0, Vector2(-13, 0.05), 0.0, 0.0, 0, 0, Vector2(-10, 0.035), 0.0, 0.0, 0, 0, Vector2(-5, 0.025), 0.0, 0.0, 0, 0, Vector2(0, 0.022), 0.0, 0.0, 0, 0, Vector2(5, 0.025), 0.0, 0.0, 0, 0, Vector2(10, 0.035), 0.0, 0.0, 0, 0, Vector2(13, 0.05), 0.0, 0.0, 0, 0, Vector2(15, 0.08), 0.0, 0.0, 0, 0, Vector2(18, 0.12), 0.0, 0.0, 0, 0, Vector2(22, 0.22), 0.0, 0.0, 0, 0, Vector2(25, 0.3), 0.0, 0.0, 0, 0]
+point_count = 15
+
+[sub_resource type="Curve" id="Curve_dabwo"]
+_limits = [-1.5, 2.0, -15.0, 25.0]
+_data = [Vector2(-25, -0.35), 0.0, 0.0, 0, 0, Vector2(-22, -0.55), 0.0, 0.0, 0, 0, Vector2(-18, -0.9), 0.0, 0.0, 0, 0, Vector2(-15, -1.35), 0.0, 0.0, 0, 0, Vector2(-13, -1.29), 0.0, 0.0, 0, 0, Vector2(-10, -1), 0.0, 0.0, 0, 0, Vector2(-5, -0.5), 0.0, 0.0, 0, 0, Vector2(0, 0), 0.0, 0.0, 0, 0, Vector2(5, 0.5), 0.0, 0.0, 0, 0, Vector2(10, 1), 0.0, 0.0, 0, 0, Vector2(13, 1.29), 0.0, 0.0, 0, 0, Vector2(15, 1.35), 0.0, 0.0, 0, 0, Vector2(18, 0.9), 0.0, 0.0, 0, 0, Vector2(22, 0.55), 0.0, 0.0, 0, 0, Vector2(25, 0.35), 0.0, 0.0, 0, 0]
+point_count = 15
+
+[sub_resource type="Resource" id="Resource_3ak3j"]
+script = ExtResource("9_8yfox")
+ClCurve = SubResource("Curve_dabwo")
+CdCurve = SubResource("Curve_n15fl")
+MinAoADeg = -25.0
+
+[sub_resource type="Resource" id="Resource_dpqu8"]
+script = ExtResource("10_8yfox")
+Label = "Rudder"
+Kind = 4
+ChordStart = 0.0
+ChordEnd = 0.2
+MinDeflectionDeg = -25.0
+ServoRateDegPerSec = 150.0
+PilotAxis = 3
+metadata/_custom_type_script = "uid://xbv08o612bbr"
+
+[sub_resource type="Resource" id="Resource_c0852"]
+script = ExtResource("4_x0lgk")
+Kind = 1
+Label = "VerticalFin"
+Mass = 150.0
+Area = 3.0
+AspectRatio = 2.0
+ClMax = 1.4
+CdZero = 0.022
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_uye1q"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_xmah0"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_40u1s"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_xsp3e"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_mtka5"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_3gi0l"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_cvrv5"]
+transparency = 1
+albedo_color = Color(0.2, 0.9, 1, 0.5)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="SphereMesh_nt0en"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="Resource" id="Resource_ikkhl"]
+script = ExtResource("4_x0lgk")
+
+[node name="MiG-21" unique_id=1664919905 instance=ExtResource("1_g3ebq")]
+
+[node name="FlightModel" parent="." index="0" unique_id=771002331]
+BaselineDragCoef = 0.055
+YawAngularDamping = 8.0
+RollAngularDamping = 2.0
+YawStiffness = 0.5
+YawRateDampingRatio = 0.5
+RudderDirectMoment = 2.0
+PitchKp = 0.9
+PitchKi = 0.75
+PitchKd = 0.0948
+RollKp = 0.029
+RollKi = 0.0
+RollKd = 0.29895
+YawKp = 12.15
+YawKi = 8.10915
+YawKd = 0.03165
+RollBankErrFf = 0.50625
+RollFeedforwardDegPerErr = 1.0
+RollFfCapMul = 9.0
+MaxCommandDeg = 45.0
+MaxPitchCommandDeg = 37.5
+YawGainScheduleRefSpeed = 300.0
+PitchApproachIntegralBleedPerRate = 0.45
+CommandRateDegPerSec = 60.0
+PitchGateAuthFloor = 0.13
+InConePitchCmdRateBoost = 6.0
+InConeYawBoost = 6.75
+InConeYawCmdRateBoost = 2.0
+InConeBoostErrDeg = 8.0
+ConeEntryCancelMinFrac = 0.25
+
+[node name="JetEngine" type="Node3D" parent="." index="1" unique_id=1119743954]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5.803, 0, 0)
+script = ExtResource("3_ac2n5")
+Stats = SubResource("Resource_5ruah")
+metadata/_custom_type_script = "uid://bcqryrr4bjgee"
+
+[node name="Collider" type="CollisionShape3D" parent="." index="2" unique_id=473473201]
+transform = Transform3D(0.8216568, 0, 0, 0, 0.4871019, 0, 0, 0, 1, 0, 0.30384326, 0)
+shape = SubResource("col_shape")
+debug_fill = false
+
+[node name="Pilot" type="Node3D" parent="." index="3" unique_id=1463220739]
+script = ExtResource("8_lvmm4")
+CrosshairTexture = ExtResource("9_svhwx")
+HeadingTexture = ExtResource("10_mqr10")
+CrosshairScale = 0.25
+HeadingScale = 0.25
+PivotUp = 5.0
+Stats = SubResource("Resource_0t55w")
+metadata/_custom_type_script = "uid://bry7wi3sgg024"
+
+[node name="MiG-21" parent="." index="4" unique_id=1243741266 instance=ExtResource("7_h47lu")]
+
+[node name="Airfoil" type="Node3D" parent="." index="5" unique_id=1907871626]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, 0)
+script = ExtResource("8_60qgi")
+Polar = SubResource("Resource_uyywg")
+Surfaces = [SubResource("Resource_60qgi")]
+Label = "Wing"
+Stats = SubResource("Resource_n15fl")
+metadata/_custom_type_script = "uid://cfit4w4c6v56"
+
+[node name="Corner0" type="MeshInstance3D" parent="Airfoil" index="0" unique_id=2124661636]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.14349937, 0, 0.5)
+material_override = SubResource("StandardMaterial3D_dabwo")
+mesh = SubResource("SphereMesh_h53ui")
+
+[node name="Corner1" type="MeshInstance3D" parent="Airfoil" index="1" unique_id=115659899]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5.2337904, 0, 0.5)
+material_override = SubResource("StandardMaterial3D_3ak3j")
+mesh = SubResource("SphereMesh_c0852")
+
+[node name="Corner2" type="MeshInstance3D" parent="Airfoil" index="2" unique_id=1818306183]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.61235523, 0, 3.412)
+material_override = SubResource("StandardMaterial3D_2jywv")
+mesh = SubResource("SphereMesh_j8p5o")
+
+[node name="Corner3" type="MeshInstance3D" parent="Airfoil" index="3" unique_id=140381080]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.14300013, 0, 3.411653)
+material_override = SubResource("StandardMaterial3D_biaii")
+mesh = SubResource("SphereMesh_1hknq")
+
+[node name="Airfoil2" type="Node3D" parent="." index="6" unique_id=1786629036]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6.099372, 0, 0.48427057)
+script = ExtResource("8_60qgi")
+Polar = SubResource("Resource_dabwo")
+Surfaces = [SubResource("Resource_8yfox")]
+Label = "Tailplane"
+Stats = SubResource("Resource_h53ui")
+metadata/_custom_type_script = "uid://cfit4w4c6v56"
+
+[node name="Corner0" type="MeshInstance3D" parent="Airfoil2" index="0" unique_id=855008525]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.018665314, 0, -0.02177596)
+material_override = SubResource("StandardMaterial3D_c0852")
+mesh = SubResource("SphereMesh_2jywv")
+
+[node name="Corner1" type="MeshInstance3D" parent="Airfoil2" index="1" unique_id=1699827521]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.0827756, 0, 0.08041346)
+material_override = SubResource("StandardMaterial3D_j8p5o")
+mesh = SubResource("SphereMesh_biaii")
+
+[node name="Corner2" type="MeshInstance3D" parent="Airfoil2" index="2" unique_id=1337447793]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.011543274, 0, 1.222)
+material_override = SubResource("StandardMaterial3D_1hknq")
+mesh = SubResource("SphereMesh_uye1q")
+
+[node name="Corner3" type="MeshInstance3D" parent="Airfoil2" index="3" unique_id=165649540]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.9776783, 0, 1.2222962)
+material_override = SubResource("StandardMaterial3D_xmah0")
+mesh = SubResource("SphereMesh_40u1s")
+
+[node name="Airfoil3" type="Node3D" parent="." index="7" unique_id=158163213]
+transform = Transform3D(1, 0, 0, 0, -4.371139e-08, 1, 0, -1, -4.371139e-08, -5.675952, 0.5380829, -2.352035e-08)
+script = ExtResource("8_60qgi")
+Polar = SubResource("Resource_3ak3j")
+Surfaces = [SubResource("Resource_dpqu8")]
+Label = "VerticalFin"
+Stats = SubResource("Resource_c0852")
+metadata/_custom_type_script = "uid://cfit4w4c6v56"
+
+[node name="Corner0" type="MeshInstance3D" parent="Airfoil3" index="0" unique_id=814984925]
+material_override = SubResource("StandardMaterial3D_uye1q")
+mesh = SubResource("SphereMesh_xmah0")
+
+[node name="Corner1" type="MeshInstance3D" parent="Airfoil3" index="1" unique_id=533668924]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.3677814, -3.1165918e-08, 0.449957)
+material_override = SubResource("StandardMaterial3D_40u1s")
+mesh = SubResource("SphereMesh_xsp3e")
+
+[node name="Corner2" type="MeshInstance3D" parent="Airfoil3" index="2" unique_id=356655174]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.24779081, -2.6740565e-10, 1.8712437)
+material_override = SubResource("StandardMaterial3D_mtka5")
+mesh = SubResource("SphereMesh_3gi0l")
+
+[node name="Corner3" type="MeshInstance3D" parent="Airfoil3" index="3" unique_id=421932132]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.6271534, -2.6740565e-10, 1.8712437)
+material_override = SubResource("StandardMaterial3D_cvrv5")
+mesh = SubResource("SphereMesh_nt0en")
+
+[node name="Airfoil_mirror" type="Node3D" parent="." index="8" unique_id=1309074082]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, -1, -3, 0, 0)
+script = ExtResource("8_60qgi")
+Polar = SubResource("Resource_uyywg")
+Surfaces = [SubResource("Resource_60qgi")]
+Label = "Wing"
+Stats = SubResource("Resource_n15fl")
+metadata/_custom_type_script = "uid://cfit4w4c6v56"
+
+[node name="Corner0" type="MeshInstance3D" parent="Airfoil_mirror" index="0" unique_id=1509291611]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.14349937, 0, 0.5)
+material_override = SubResource("StandardMaterial3D_dabwo")
+mesh = SubResource("SphereMesh_h53ui")
+
+[node name="Corner1" type="MeshInstance3D" parent="Airfoil_mirror" index="1" unique_id=1818903468]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5.2337904, 0, 0.5)
+material_override = SubResource("StandardMaterial3D_3ak3j")
+mesh = SubResource("SphereMesh_c0852")
+
+[node name="Corner2" type="MeshInstance3D" parent="Airfoil_mirror" index="2" unique_id=1626316989]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.61235523, 0, 3.412)
+material_override = SubResource("StandardMaterial3D_2jywv")
+mesh = SubResource("SphereMesh_j8p5o")
+
+[node name="Corner3" type="MeshInstance3D" parent="Airfoil_mirror" index="3" unique_id=1915350055]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.14300013, 0, 3.411653)
+material_override = SubResource("StandardMaterial3D_biaii")
+mesh = SubResource("SphereMesh_1hknq")
+
+[node name="Airfoil2_mirror" type="Node3D" parent="." index="9" unique_id=1674137265]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, -1, -6.099372, 0, -0.48427057)
+script = ExtResource("8_60qgi")
+Polar = SubResource("Resource_dabwo")
+Surfaces = [SubResource("Resource_8yfox")]
+Label = "Tailplane"
+Stats = SubResource("Resource_h53ui")
+metadata/_custom_type_script = "uid://cfit4w4c6v56"
+
+[node name="Corner0" type="MeshInstance3D" parent="Airfoil2_mirror" index="0" unique_id=1322081839]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.018665314, 0, -0.02177596)
+material_override = SubResource("StandardMaterial3D_c0852")
+mesh = SubResource("SphereMesh_2jywv")
+
+[node name="Corner1" type="MeshInstance3D" parent="Airfoil2_mirror" index="1" unique_id=1808379087]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.0827756, 0, 0.08041346)
+material_override = SubResource("StandardMaterial3D_j8p5o")
+mesh = SubResource("SphereMesh_biaii")
+
+[node name="Corner2" type="MeshInstance3D" parent="Airfoil2_mirror" index="2" unique_id=180575310]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.011543274, 0, 1.222)
+material_override = SubResource("StandardMaterial3D_1hknq")
+mesh = SubResource("SphereMesh_uye1q")
+
+[node name="Corner3" type="MeshInstance3D" parent="Airfoil2_mirror" index="3" unique_id=1310362489]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.9776783, 0, 1.2222962)
+material_override = SubResource("StandardMaterial3D_xmah0")
+mesh = SubResource("SphereMesh_40u1s")
+
+[node name="CenterOfMass" type="Node3D" parent="." index="10" unique_id=2090997953]
+script = ExtResource("11_dpqu8")
+Stats = SubResource("Resource_ikkhl")
+metadata/_custom_type_script = "uid://c4yex6k2bxdjx"

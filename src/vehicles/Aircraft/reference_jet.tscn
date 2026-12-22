@@ -140,6 +140,17 @@ Crew = 1.0
 AngularDamping = 3.0
 MaxAngularVel = 6.0
 BaselineDragCoef = 0.03
+PitchKp = 0.3
+PitchKi = 0.02
+PitchKd = 0.6
+RollKp = 0.25
+RollKi = 0.01
+RollKd = 0.3
+RollFeedforward = 0.2
+YawKp = 0.6
+YawKi = 0.5
+YawKd = 0.3
+MaxCommandDeg = 20.0
 
 ; --- Engines (twin, kept near the CoM so the CoM stays central) ---
 [node name="Engine-L" type="Node3D" parent="." index="2"]
@@ -236,15 +247,9 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.0, 1.0, 0)
 [node name="Corner3" type="Node3D" parent="V_Tail" index="3"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.0, 0)
 
-; --- Cockpit / Pilot (conservative PID: it drives high-leverage surfaces) ---
+; --- Cockpit / Pilot (tuning config lives on the FlightModel node — the Pilot
+; is aircraft-agnostic and adopts it at startup) ---
 [node name="Cockpit" type="Node3D" parent="." index="7"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.5, 0.4, 0)
 script = ExtResource("7_pilot")
 Stats = SubResource("pilot_stats")
-PitchKp = 0.3
-PitchKi = 0.02
-PitchKd = 0.6
-RollKp = 0.5
-RollKi = 0.02
-RollKd = 0.6
-MaxCommandDeg = 20.0

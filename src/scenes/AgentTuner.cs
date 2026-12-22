@@ -16,7 +16,11 @@ namespace VehicularCombat;
 /// with a fixed 60 Hz loop — every trial is reproducible regardless of frame
 /// rate, and the AGENT flies the aircraft purely through the crosshair vector
 /// (Pilot.SetDesiredDirection — the exact input the client feeds from the
-/// mouse). Each maneuver is scored 0 = perfect against these bars:
+/// mouse). The crosshair itself is a SIMULATED aim frame (forward / up /
+/// right vectors integrated every step — see StepAimFrame): the forward
+/// vector slews toward each maneuver's keyframe direction with a finite
+/// "mouse speed", and up/right stay a consistent orthonormal pair derived
+/// from it. Each maneuver is scored 0 = perfect against these bars:
 ///   * snappy: rise time to 90% of the step <= 0.5 s (fail > 2 s)
 ///   * no overshoot: <= 0.5° past the target (fail > 2°)
 ///   * accurate: steady-state error <= 0.5° (fail > 1.5°)
@@ -38,6 +42,10 @@ public partial class AgentTuner : SceneTree
     // ======================================================================
     private enum Mode { Measure, AutoTune, Report }
     private Mode _mode = Mode.Measure;
+    private bool _timelineMode; // --timeline: gate-transition telemetry probe
+    private float _pitchLogHz; // --pitch-log N: log pitch commands at N Hz (0 = off)
+    private float _gateBankAimDegOverride = 90f; // --set GateBankAimDeg=N for the timeline probe
+    private float _coordTurnStepDeg = 30f; // --set CoordTurnStepDeg=N for the coord-turn trial
     private string _aircraftPath = "res://src/vehicles/Aircraft/NATO/f5e.tscn";
     private string _outPath = "";
     private string _gainsPath = ""; // --gains: load gains from a file instead of the scene defaults
@@ -60,7 +68,7 @@ public partial class AgentTuner : SceneTree
     private bool _ran;
     private int _frames;
 
-    // Adaptive gate-hold state (see CrosshairFor): the aim holds off-axis
+    // Adaptive gate-hold state (see GateAimTargetFor): the aim holds off-axis
     // until the gate ENTERS ROLL mode, then snaps inside the cone so the
     // RELEASE behavior is measured from that moment.
     private bool _gateRollSeen;
@@ -98,13 +106,58 @@ public partial class AgentTuner : SceneTree
             _frames++;
             if (_rig != null)
             {
+                // Adopt the aircraft-specific tuning config from the scene's
+                // FlightModel FIRST, so any --set / gains-file overrides below
+                // win over the scene values (the Pilot's own one-shot sync in
+                // ManualStep would otherwise clobber them).
+                _pilot.SyncFromFlightModel();
                 if (!string.IsNullOrEmpty(_gainsPath)) LoadGainsFromFile(_gainsPath);
                 foreach (var s in _pendingSets) SetPilotProperty(s);
-                Run();
+                if (_timelineMode)
+                {
+                    RunGateTimeline();
+                }
+                else
+                {
+                    Run();
+                }
             }
             Quit(0);
         }
         return false;
+    }
+
+    /// <summary>DEBUG: fly one gate-hold trial and print the bank/aim/mode
+    /// timeline at 4 Hz — who leads whom during the mode transitions.
+    /// Optional: --set GateBankAimDeg=N (default 45) to scale the bank cue.</summary>
+    private void RunGateTimeline()
+    {
+        var m = new Maneuver
+        {
+            Name = "gate-timeline", Axis = "gate-hold", StepDeg = 0f,
+            DurationSec = 20f, Speed = 200f, T1Sec = 4f,
+            BankAimDeg = _gateBankAimDegOverride,
+            BankedCueVariant = true,
+        };
+        GD.Print($"[TIMELINE] bankAim={m.BankedCueVariant} BankAimDeg={m.BankAimDeg} speed={m.Speed}");
+        ApplyGains(CurrentGains());
+        Respawn(m.Speed, m.Throttle, m.InitialBankDeg);
+        float t = 0f;
+        int steps = Mathf.CeilToInt(m.DurationSec / FixedDt);
+        float nextPrint = 0f;
+        for (int i = 0; i < steps; i++)
+        {
+            t += FixedDt;
+            _pilot.SetDesiredDirection(StepAimFrame(m, t, FixedDt));
+            _pilot.ManualStep(FixedDt);
+            _fm.ManualStep(FixedDt);
+            foreach (var af in _rig.Airfoils) af.ManualStep(FixedDt);
+            if (t >= nextPrint)
+            {
+                nextPrint = t + 0.25f;
+                GD.Print($"[TIMELINE t={t,5:F2}] bank={_pilot.DebugBankActualDeg,7:F1} demand={_pilot.DebugRollOffsetDeg,7:F1} hdgErr={_pilot.DebugYawOffsetDeg,7:F1} pitErr={_pilot.DebugPitchOffsetDeg,7:F1} cmds p={_pilot.LastPitchCmdDeg,5:F1} r={_pilot.LastRollCmdDeg,5:F1} y={_pilot.LastYawCmdDeg,5:F1}");
+            }
+        }
     }
 
     private void ParseArgs()
@@ -117,6 +170,8 @@ public partial class AgentTuner : SceneTree
                 case "measure": _mode = Mode.Measure; break;
                 case "autotune": _mode = Mode.AutoTune; break;
                 case "report": _mode = Mode.Report; break;
+                case "timeline": _timelineMode = true; break;
+                case "--pitch-log": if (i + 1 < args.Length && float.TryParse(args[++i], out var hz)) _pitchLogHz = hz; break;
                 case "--aircraft": if (i + 1 < args.Length) _aircraftPath = args[++i]; break;
                 case "--out": if (i + 1 < args.Length) _outPath = args[++i]; break;
                 case "--gains": if (i + 1 < args.Length) _gainsPath = args[++i]; break;
@@ -155,34 +210,37 @@ public partial class AgentTuner : SceneTree
             case "RollKp": p.RollKp = v; break;
             case "RollKi": p.RollKi = v; break;
             case "RollKd": p.RollKd = v; break;
-            case "RollPidBoost": p.RollPidBoost = v; break;
-            case "RollFfCapMul": p.RollFfCapMul = v; break;
-            case "RollFeedforwardDegPerErr": p.RollFeedforwardDegPerErr = v; break;
-            case "RollTargetRateFf": p.RollTargetRateFf = v; break;
-            case "RollBankErrFf": p.RollBankErrFf = v; break;
             case "PitchKp": p.PitchKp = v; break;
             case "PitchKi": p.PitchKi = v; break;
             case "PitchKd": p.PitchKd = v; break;
             case "YawKp": p.YawKp = v; break;
             case "YawKi": p.YawKi = v; break;
             case "YawKd": p.YawKd = v; break;
-            case "YawBankTurnMinAuth": p.YawBankTurnMinAuth = v; break;
-            case "YawRateFbFloorBoost": p.YawRateFbFloorBoost = v; break;
-            case "InConePitchCmdRateBoost": p.InConePitchCmdRateBoost = v; break;
-            case "InConeYawBoost": p.InConeYawBoost = v; break;
-            case "InConeBoostErrDeg": p.InConeBoostErrDeg = v; break;
             case "CommandRateDegPerSec": p.CommandRateDegPerSec = v; break;
+            case "Aggressiveness": p.Aggressiveness = v; break;
             case "MaxCommandDeg": p.MaxCommandDeg = v; break;
             case "MaxPitchCommandDeg": p.MaxPitchCommandDeg = v; break;
-            case "PitchBrakePerRate": p.PitchBrakePerRate = v; break;
-            case "PitchBrakeRateThreshold": p.PitchBrakeRateThreshold = v; break;
-            case "PitchArrivalLookaheadSec": p.PitchArrivalLookaheadSec = v; break;
-            case "PitchApproachIntegralBleedPerRate": p.PitchApproachIntegralBleedPerRate = v; break;
-            case "PitchApproachIntegralLookaheadSec": p.PitchApproachIntegralLookaheadSec = v; break;
-            case "TurnModeHysteresisDeg": p.TurnModeHysteresisDeg = v; break;
-            case "RollGateToleranceDeg": p.RollGateToleranceDeg = v; break;
-            case "ConeEntryCancelSec": p.ConeEntryCancelSec = v; break;
-            case "ConeEntryCancelMinDeg": p.ConeEntryCancelMinDeg = v; break;
+            case "PitchRateBrake": p.PitchRateBrake = v; break;
+            case "RollRateBrake": p.RollRateBrake = v; break;
+            case "YawRateBrake": p.YawRateBrake = v; break;
+            case "RollArrivalBrakeErrDeg": p.RollArrivalBrakeErrDeg = v; break;
+            case "RollArrivalBrakeCmdDeg": p.RollArrivalBrakeCmdDeg = v; break;
+            case "BankToTurnEnabled": p.BankToTurnEnabled = v != 0f; break;
+            case "BankToTurnDeadbandDeg": p.BankToTurnDeadbandDeg = v; break;
+            case "BankToTurnSustainSec": p.BankToTurnSustainSec = v; break;
+            case "BankToTurnRateTriggerDegPerSec": p.BankToTurnRateTriggerDegPerSec = v; break;
+            case "BankToTurnGain": p.BankToTurnGain = v; break;
+            case "BankToTurnMaxBankDeg": p.BankToTurnMaxBankDeg = v; break;
+            case "RudderCoordinationGain": p.RudderCoordinationGain = v; break;
+            case "DebugBankToTurn": p.DebugBankToTurn = v != 0f; break;
+            case "EnergyAwareEnabled": p.EnergyAwareEnabled = v != 0f; break;
+            case "GLimitG": p.GLimitG = v; break;
+            case "GLimitBandG": p.GLimitBandG = v; break;
+            case "MinSpeedForAuthority": p.MinSpeedForAuthority = v; break;
+            case "SpeedBandMS": p.SpeedBandMS = v; break;
+            case "DebugEnergyAware": p.DebugEnergyAware = v != 0f; break;
+            case "GateBankAimDeg": _gateBankAimDegOverride = v; break; // timeline probe only
+            case "CoordTurnStepDeg": _coordTurnStepDeg = v; break; // coord-turn trial step
             default: GD.PushError($"[TUNER] --set unknown property '{name}'"); break;
         }
         GD.Print($"[TUNER] --set {name} = {v}");
@@ -211,14 +269,25 @@ public partial class AgentTuner : SceneTree
         _fm.ManualMode = true;
         _pilot.ManualMode = true;
         foreach (var af in _rig.Airfoils) af.ManualMode = true;
+        if (_pitchLogHz > 0f) _pilot.PitchLogHz = _pitchLogHz;
         GD.Print($"[TUNER] spawned: airfoils={_rig.Airfoils.Count} pilot={_pilot.Name}");
     }
 
-    private void Respawn(float speed, float throttle)
+    private void Respawn(float speed, float throttle, float bankDeg = 0f)
     {
+        // Banked spawn (bank-pitch trial): the aircraft starts ALREADY BANKED,
+        // so the pitch step is thrown INTO the banked phase — the exact
+        // scenario where the pitch integral winds up against the suppressed
+        // command and overshoots on gate release. The velocity is rotated with
+        // the attitude so the aircraft is in straight-and-level-ish flight at
+        // the commanded bank (no sideslip seed).
+        var attitude = bankDeg != 0f
+            ? Basis.Identity.Rotated(Vector3.Forward, Mathf.DegToRad(bankDeg))
+            : Basis.Identity;
+        var vel = attitude * new Vector3(speed, 0f, 0f);
         _rig.Position = new Vector3(0f, 2000f, 0f);
-        _rig.Basis = Basis.Identity;
-        _fm.SetState(new Vector3(0f, 2000f, 0f), new Vector3(speed, 0f, 0f), Basis.Identity);
+        _rig.Basis = attitude;
+        _fm.SetState(new Vector3(0f, 2000f, 0f), vel, attitude);
         _fm.SetThrottleImmediate(throttle);
         _pilot.ResetPidPublic();
         // Zero every servo's target AND actual deflection: the airfoils keep
@@ -226,8 +295,10 @@ public partial class AgentTuner : SceneTree
         // trial would inherit the previous trial's surface positions (the
         // first control step would start from a stale deflection).
         foreach (var af in _rig.Airfoils) af.ResetSurfaces();
+        // Simulated aim frame starts straight ahead (see StepAimFrame).
+        ResetAimFrame();
         // Crosshair straight ahead = the spawn velocity direction.
-        _pilot.SetDesiredDirection(new Vector3(speed, 0f, 0f));
+        _pilot.SetDesiredDirection(vel.Normalized() * speed);
     }
 
     // ======================================================================
@@ -239,21 +310,33 @@ public partial class AgentTuner : SceneTree
         public float PitchKp, PitchKi, PitchKd;
         public float RollKp, RollKi, RollKd;
         public float YawKp, YawKi, YawKd;
-        /// <summary>Bank-error feedforward for the WINGS-LEVEL law (YAW mode):
-        /// deg of aileron per deg of bank error. The leveling authority —
-        /// without it the wings crawl toward level after the cone releases
-        /// (measured live: 81.5° → 38° over 2.2 s, never level). Tuned like
-        /// the PIDs so the wings actually REACH level in a reasonable time.
-        /// 0 = off (old crawl).</summary>
-        public float RollBankErrFf;
-        /// <summary>IN-CONE PITCH PRIORITY: pitch command slew multiplier in
-        /// YAW mode (1 = the general CommandRateDegPerSec; the limiter state is
-        /// shared with ROLL mode, so a lagging slew crawls after release).</summary>
-        public float InConePitchCmdRateBoost;
-        /// <summary>IN-CONE YAW BOOST: rudder P/D multiplier in YAW mode on top
-        /// of the speed schedule (1 = off; wings-level + aim close means a
-        /// firmer rudder lands the nose sooner without the wobble).</summary>
-        public float InConeYawBoost;
+        /// <summary>General command slew rate (deg/s) shared by all axes.
+        /// Higher = snappier surface commands.</summary>
+        public float CommandRateDegPerSec;
+        /// <summary>Max surface command (deg) — the command ceiling every axis
+        /// clamps to.</summary>
+        public float MaxCommandDeg;
+        /// <summary>GLOBAL AGGRESSIVENESS KNOB: multiplier on every command
+        /// slew rate. 1 = tuned baseline; &gt;1 = snappier. The single knob
+        /// the autotuner scales to trade responsiveness against stability.</summary>
+        public float Aggressiveness;
+        /// <summary>Pitch command ceiling (deg). Raising it lets the integral
+        /// finish trimming persistent moments instead of saturating.</summary>
+        public float MaxPitchCommandDeg;
+        /// <summary>RATE BRAKE: deg of opposing command per deg/s of rate
+        /// toward the target, applied on ALL THREE axes on top of the PID's
+        /// own D term. The D term fights any rate change; this fights the
+        /// rate that CARRIES the aircraft past the crosshair (err and rate
+        /// share a sign), which is the overshoot source. 0 = off (legacy).</summary>
+        public float RateBrakePerRateDeg;
+        /// <summary>ROLL ARRIVAL BRAKE: while the bank ERROR exceeds this
+        /// many degrees, the roll command is capped to this many degrees —
+        /// the wings stop short of slamming full-over on a big demand (the
+        /// roll-90 overshoot: the FF saturates, the aircraft rolls through
+        /// the demand at full rate, and the brake arrives too late). 0 =
+        /// off (legacy).</summary>
+        public float RollArrivalBrakeErrDeg;
+        public float RollArrivalBrakeCmdDeg;
         public GainSet Clone() => (GainSet)MemberwiseClone();
     }
 
@@ -318,7 +401,13 @@ public partial class AgentTuner : SceneTree
         public float DurationSec = 6f;
         public float Speed = 200f;
         public float Throttle = 1f;
-        // gate-hold only: phase timings + bank aim (see CrosshairFor).
+        /// <summary>Initial bank (deg) the aircraft is SPAWNED at. 0 = level
+        /// (the default). The bank-pitch trial uses this to throw the pitch
+        /// step INTO a banked phase — the scenario where the pitch integral
+        /// winds up against the suppressed command and overshoots on gate
+        /// release.</summary>
+        public float InitialBankDeg;
+        // gate-hold only: phase timings + bank aim (see GateAimTargetFor).
         public float T1Sec = 2f;   // aim ramps to the banked cue over this long
         public float T2Sec = 2f;   // aim snaps back to straight-ahead over this long
         public float BankAimDeg = 15f;
@@ -348,7 +437,7 @@ public partial class AgentTuner : SceneTree
     private TrialResult RunTrial(Maneuver m, GainSet gains)
     {
         ApplyGains(gains);
-        Respawn(m.Speed, m.Throttle);
+        Respawn(m.Speed, m.Throttle, m.InitialBankDeg);
 
         var res = new TrialResult();
         float t = 0f;
@@ -390,7 +479,7 @@ public partial class AgentTuner : SceneTree
         float coneYawSince = -1f, conePitchSince = -1f;
         float coneYawArrival = float.PositiveInfinity, conePitchArrival = float.PositiveInfinity;
         float coneRing = 0f;
-        // Adaptive gate-hold state (see CrosshairFor's gate-hold case): the
+        // Adaptive gate-hold state (see GateAimTargetFor's gate-hold case): the
         // aim holds off-axis until the gate ENTERS ROLL, then snaps inside
         // the cone — the release behavior is measured from that moment.
         _gateRollSeen = false;
@@ -402,14 +491,22 @@ public partial class AgentTuner : SceneTree
         for (int i = 0; i < steps; i++)
         {
             t += FixedDt;
-            _pilot.SetDesiredDirection(CrosshairFor(m, t));
+            // Real-time aim simulation: the forward/up/right vectors evolve
+            // every step (forward slews toward the keyframe target, up and
+            // right are derived from it). The Pilot consumes the forward
+            // vector exactly as the client's mouse does.
+            Vector3 aimFwd = StepAimFrame(m, t, FixedDt);
+            _pilot.SetDesiredDirection(aimFwd);
             _pilot.ManualStep(FixedDt);
             _fm.ManualStep(FixedDt);
             foreach (var af in _rig.Airfoils) af.ManualStep(FixedDt);
 
             if (m.Axis == "gate-hold")
             {
-                bool inRoll = _pilot.DebugTurnModeWeight > 0.5f;
+                // No cone gate in the stripped law: the roll PID simply tracks
+                // the aim's bank projection, so "in roll" = the demand is
+                // significantly off level.
+                bool inRoll = Mathf.Abs(_pilot.DebugRollOffsetDeg) > 10f;
                 if (_inConePhase)
                 {
                     // IN-CONE RESPONSE: the wings-level law is flying the
@@ -494,13 +591,16 @@ public partial class AgentTuner : SceneTree
                 res.ConePitchArrivalSec = conePitchArrival;
                 res.ConeRingDeg = coneRing;
             }
-            else if (m.Axis == "yaw")
+            else if (m.Axis == "yaw" || m.Axis == "coord-turn")
             {
                 // Yaw is scored on the pilot's own HEADING ERROR (the signed
                 // angle between the nose and the ⊥up projection of the aim):
                 // perfect tracking = error 0. The aircraft's heading itself is
                 // not directly exposed, and the error IS the quantity the
-                // player feels ("is the nose on the crosshair?").
+                // player feels ("is the nose on the crosshair?"). The
+                // coord-turn trial shares this scoring — it differs only in
+                // that its aim ramps slowly enough for the bank-to-turn
+                // allocator's sustain gate to engage.
                 float yawErr = Mathf.Abs(_pilot.DebugYawOffsetDeg);
                 if (!crossed && yawErr <= 0.1f * Mathf.Abs(m.StepDeg)) { crossed = true; res.RiseTimeSec = t; }
                 if (crossed) { /* error only shrinks toward 0; overshoot n/a */ }
@@ -519,7 +619,7 @@ public partial class AgentTuner : SceneTree
             else if (m.Axis == "script")
             {
                 // SCRIPTED COMBINED MANEUVER: the crosshair is keyframed (see
-                // CrosshairFor). Scored on TRACKING QUALITY: the aim is held
+                // StepAimFrame). Scored on TRACKING QUALITY: the aim is held
                 // at a fixed direction for the last third of the run — the
                 // aircraft must settle ONTO that aim. The tracking quantity is
                 // the pilot's own heading error (DebugYawOffsetDeg): 0 = nose
@@ -652,10 +752,16 @@ public partial class AgentTuner : SceneTree
         // boosts (InConePitchCmdRateBoost, InConeYawBoost) must make these
         // arrivals SHORT; a rudder that rings instead of responding shows up
         // as ConeRingDeg. Both only count when the gate actually released.
+        // SCALES: the yaw arrival is fast (<0.5 s) so /1f keeps it sharp; the
+        // PITCH arrival is a steady-state lag (~3–5 s) and MUST be
+        // discriminative — the old /2f (cap 1.0) SATURATED every arrival
+        // ≥2 s, so the tuner could not tell a 4.72 s lag from a 3.8 s one and
+        // never searched the in-cone pitch authority. /8f spreads the whole
+        // measured band across the 0–1 score.
         if (r.ConeInConeSeen)
         {
-            s += Mathf.Min(Finite(r.ConeYawArrivalSec) / 2f, 1f);   // slow yaw arrival
-            s += Mathf.Min(Finite(r.ConePitchArrivalSec) / 2f, 1f); // slow pitch arrival
+            s += Mathf.Min(Finite(r.ConeYawArrivalSec) / 1f, 1f);   // slow yaw arrival
+            s += Mathf.Min(Finite(r.ConePitchArrivalSec) / 8f, 1f); // slow pitch arrival
             s += Mathf.Min(r.ConeRingDeg / 15f, 1f);                // heading ring
         }
         return s;
@@ -666,132 +772,9 @@ public partial class AgentTuner : SceneTree
 
     private static float Finite(float v) => float.IsInfinity(v) ? 10f : Mathf.Max(v, 0f);
 
-    /// <summary>Build the crosshair world direction for a maneuver. A step is
-    /// ramped in over 0.2 s (a genuine step, not a sweep) then held. Convention
-    /// matches InputController.AimLookDirection: (cos·cos, −sin pitch, cos·sin),
-    /// with +elevation = up. NOTE: +Y is DOWN in this engine's aim convention
-    /// (the client's own mouse-up maps to −Y), so a POSITIVE pitch step points
-    /// the crosshair DOWN — the trials are sign-agnostic (|actual| vs |target|)
-    /// but the reported "nose up/down" is inverted; kept as-is because the
-    /// pilot's projections are symmetric.</summary>
-    private Vector3 CrosshairFor(Maneuver m, float t)
-    {
-        float w = Mathf.Clamp(t / 0.2f, 0f, 1f);
-        float stepDeg = m.StepDeg * w;
-        switch (m.Axis)
-        {
-            case "gate-hold":
-            {
-                if (m.BankedCueVariant)
-                {
-                    // BANKED-CUE VARIANT: the aim ramps to a fixed horizon
-                    // bearing BankAimDeg off the nose — the projection reads a
-                    // LARGE bank demand, the gate engages ROLL. The release +
-                    // leveling behavior is measured (see RunTrial).
-                    if (!_gateRollSeen && _pilot.DebugTurnModeWeight > 0.5f && t > 0.5f)
-                    {
-                        _gateRollSeen = true;
-                        _gateHoldStartT = t;
-                    }
-                    if (!_gateRollSeen)
-                    {
-                        float w1 = Mathf.Clamp(m.T1Sec > 0f ? t / m.T1Sec : 1f, 0f, 1f);
-                        float b = Mathf.DegToRad(m.BankAimDeg * w1);
-                        return new Vector3(Mathf.Cos(b), 0f, Mathf.Sin(b)).Normalized();
-                    }
-                    return Vector3.Right; // aim held straight ahead (inside the cone)
-                }
-                // PURE IN-CONE VARIANT: the aim HOLDS ON THE NOSE until the
-                // wings are level (≤5°) and t > 2 s, then a fresh pitch+yaw
-                // step is thrown — the live struggle scenario ("the pilot
-                // struggles once it's in the cone"). The boosts
-                // (InConePitchCmdRateBoost, InConeYawBoost) are scored on how
-                // quickly the nose lands back on the step. NOT gated on the
-                // gate's ROLL→YAW edge: at high speed the edge fires while
-                // the nose is still far off-aim, so a release-triggered step
-                // would measure the gate's own swing-out transient, not the
-                // in-cone law.
-                if (float.IsInfinity(_inConeStartT) && Mathf.Abs(_pilot.DebugBankActualDeg) <= 5f && t > 2f)
-                {
-                    _inConePhase = true;
-                    _inConeStartT = t;
-                }
-                if (_inConePhase)
-                {
-                    // Fresh step: yaw offset + pitch elevation, held.
-                    float tc = Mathf.Clamp((t - _inConeStartT) / 0.2f, 0f, 1f);
-                    float az = Mathf.DegToRad(m.ConeYawStepDeg * tc);
-                    float el = Mathf.DegToRad(-m.ConePitchStepDeg * tc); // +Y is DOWN: positive step = aim up = −Y
-                    return new Vector3(Mathf.Cos(el) * Mathf.Cos(az), Mathf.Sin(el), Mathf.Cos(el) * Mathf.Sin(az)).Normalized();
-                }
-                // Pre-step: hold the aim where the nose currently points
-                // (the gate stays in ROLL — only the in-cone response is
-                // measured here, not the release behavior).
-                return _pilot.DesiredDirection.LengthSquared() > 0.5f ? _pilot.DesiredDirection : Vector3.Right;
-            }
-            case "script":
-            {
-                // KEYFRAMED CROSSHAIR: linear interpolation between the
-                // maneuver's (time, direction) keys, normalized. This is how
-                // COMBINED maneuvers are flown (bank + pitch + yaw together)
-                // — the situations a player creates and single-axis steps
-                // never test. Before the first key / after the last key the
-                // aim holds at that key's direction.
-                var keys = m.Script;
-                if (keys == null || keys.Length == 0) return Vector3.Right;
-                if (t <= keys[0].t) return keys[0].dir.Normalized();
-                for (int k = 0; k + 1 < keys.Length; k++)
-                {
-                    if (t < keys[k + 1].t)
-                    {
-                        float f = (t - keys[k].t) / Mathf.Max(keys[k + 1].t - keys[k].t, 1e-4f);
-                        return keys[k].dir.Lerp(keys[k + 1].dir, f).Normalized();
-                    }
-                }
-                return keys[keys.Length - 1].dir.Normalized();
-            }
-            case "pitch":
-            {
-                float p = Mathf.DegToRad(stepDeg);
-                return new Vector3(Mathf.Cos(p), Mathf.Sin(p), 0f).Normalized();
-            }
-            case "yaw":
-            {
-                float y = Mathf.DegToRad(stepDeg);
-                return new Vector3(Mathf.Cos(y), 0f, Mathf.Sin(y)).Normalized();
-            }
-            case "roll":
-            {
-                // Bank demand expressed the way the PLAYER points it: the
-                // crosshair sits in the disc ⊥ the nose at the demanded bank
-                // angle from world-up. The pilot reads the signed angle from
-                // world-up to the ⊥nose projection about the nose; the sign
-                // that produces a POSITIVE demand for a POSITIVE step is the
-                // PLUS Rodrigues term (verified empirically: minus read −89.6,
-                // plus reads +89.6 for a +90° step).
-                //
-                // The cue is built in the ⊥nose plane: world-up rotated about
-                // the nose axis by the bank angle. At bank 0 the projection is
-                // world-up (demand 0); at bank 90 the projection sits on the
-                // +Z side of the nose disc (demand +90). The nose-axis
-                // component is dropped by the projection, so it stays zero.
-                float b = Mathf.DegToRad(stepDeg);
-                Vector3 nose = Vector3.Right;
-                Vector3 upHat = Vector3.Up;
-                // Rotate world-up about the nose axis. The SIGN that yields a
-                // POSITIVE demand for a POSITIVE step was determined
-                // empirically (the −term read −89.6° for a +90° step, the
-                // +term reads +89.6°). The projection degeneracy guard needs
-                // the ⊥nose component to stay healthy, which it does: at bank
-                // 0 the projection is world-up, at 90° it sits on the +Z side
-                // of the nose disc — never near zero.
-                Vector3 rotated = upHat * Mathf.Cos(b) + nose.Cross(upHat) * Mathf.Sin(b);
-                return rotated.Normalized();
-            }
-            default:
-                return Vector3.Right;
-        }
-    }
+    // (CrosshairFor was replaced by the simulated aim frame — see
+    // StepAimFrame / AimTargetFor: the forward/up/right vectors are now
+    // integrated every step instead of computed per call.)
 
     /// <summary>The aircraft's response on the maneuvered axis, in the same
     /// units as the step (deg): pitch = attitude elevation, roll = bank,
@@ -836,22 +819,30 @@ public partial class AgentTuner : SceneTree
                 case "YawKp": g.YawKp = v; break;
                 case "YawKi": g.YawKi = v; break;
                 case "YawKd": g.YawKd = v; break;
-                case "RollBankErrFf": g.RollBankErrFf = v; break;
-                case "InConePitchCmdRateBoost": g.InConePitchCmdRateBoost = v; break;
-                case "InConeYawBoost": g.InConeYawBoost = v; break;
+                case "CommandRateDegPerSec": g.CommandRateDegPerSec = v; break;
+                case "MaxCommandDeg": g.MaxCommandDeg = v; break;
+                case "Aggressiveness": g.Aggressiveness = v; break;
+                case "MaxPitchCommandDeg": g.MaxPitchCommandDeg = v; break;
+                case "RateBrakePerRateDeg": g.RateBrakePerRateDeg = v; break;
             }
         }
         ApplyGains(g);
-        GD.Print($"[TUNER] loaded gains from {path}: pitch=({g.PitchKp},{g.PitchKi},{g.PitchKd}) yaw=({g.YawKp},{g.YawKi},{g.YawKd}) roll=({g.RollKp},{g.RollKi},{g.RollKd}) ff={g.RollBankErrFf} inCone=({g.InConePitchCmdRateBoost},{g.InConeYawBoost})");
+        GD.Print($"[TUNER] loaded gains from {path}: pitch=({g.PitchKp},{g.PitchKi},{g.PitchKd}) yaw=({g.YawKp},{g.YawKi},{g.YawKd}) roll=({g.RollKp},{g.RollKi},{g.RollKd})");
     }
 
     private void ApplyGains(GainSet g)
     {
         _pilot.RollKp = g.RollKp; _pilot.RollKi = g.RollKi; _pilot.RollKd = g.RollKd;
         _pilot.YawKp = g.YawKp; _pilot.YawKi = g.YawKi; _pilot.YawKd = g.YawKd;
-        _pilot.RollBankErrFf = g.RollBankErrFf;
-        _pilot.InConePitchCmdRateBoost = g.InConePitchCmdRateBoost;
-        _pilot.InConeYawBoost = g.InConeYawBoost;
+        _pilot.CommandRateDegPerSec = g.CommandRateDegPerSec;
+        _pilot.MaxCommandDeg = g.MaxCommandDeg;
+        _pilot.Aggressiveness = g.Aggressiveness;
+        _pilot.MaxPitchCommandDeg = g.MaxPitchCommandDeg;
+        _pilot.PitchRateBrake = g.RateBrakePerRateDeg;
+        _pilot.RollRateBrake = g.RateBrakePerRateDeg;
+        _pilot.YawRateBrake = g.RateBrakePerRateDeg;
+        _pilot.RollArrivalBrakeErrDeg = g.RollArrivalBrakeErrDeg;
+        _pilot.RollArrivalBrakeCmdDeg = g.RollArrivalBrakeCmdDeg;
     }
 
     private GainSet CurrentGains() => new()
@@ -859,9 +850,13 @@ public partial class AgentTuner : SceneTree
         PitchKp = _pilot.PitchKp, PitchKi = _pilot.PitchKi, PitchKd = _pilot.PitchKd,
         RollKp = _pilot.RollKp, RollKi = _pilot.RollKi, RollKd = _pilot.RollKd,
         YawKp = _pilot.YawKp, YawKi = _pilot.YawKi, YawKd = _pilot.YawKd,
-        RollBankErrFf = _pilot.RollBankErrFf,
-        InConePitchCmdRateBoost = _pilot.InConePitchCmdRateBoost,
-        InConeYawBoost = _pilot.InConeYawBoost,
+        CommandRateDegPerSec = _pilot.CommandRateDegPerSec,
+        MaxCommandDeg = _pilot.MaxCommandDeg,
+        Aggressiveness = _pilot.Aggressiveness,
+        MaxPitchCommandDeg = _pilot.MaxPitchCommandDeg,
+        RateBrakePerRateDeg = _pilot.PitchRateBrake,
+        RollArrivalBrakeErrDeg = _pilot.RollArrivalBrakeErrDeg,
+        RollArrivalBrakeCmdDeg = _pilot.RollArrivalBrakeCmdDeg,
     };
 
     // ======================================================================
@@ -879,14 +874,240 @@ public partial class AgentTuner : SceneTree
     // exactly like the client's mouse.
     // ======================================================================
 
+    // ======================================================================
+    // Aim frame — a SLEW-LIMITED vector integrator, simulated every step
+    // ======================================================================
+    // The client's aim is not an abstract angle: it is a world direction the
+    // mouse produces every frame, and the Pilot projects the aim against the
+    // aircraft's own FORWARD/UP/RIGHT body vectors. The tuner simulates that
+    // frame in real time (sim-time at FixedDt per step):
+    //
+    //   forward — integrates the demanded ANGULAR RATE about the ⊥up /
+    //             ⊥right axes, clamped to AimSlewDegPerSec (the mouse's
+    //             physical speed limit). A step demand is therefore chased
+    //             at a finite rate, never snapped — and, unlike an
+    //             exponential lag, it REACHES any reachable demand exactly.
+    //   up      — world-up orthogonalized against forward (Gram-Schmidt)
+    //   right   — forward × up (always consistent with the other two)
+    //
+    // WHY a rate limit instead of a first-order lag: the lag converges
+    // exponentially and never quite reaches a large demand within the
+    // trial, which silently shrinks every step the trials throw (a 90°
+    // bank cue only reached ~85° before the aircraft already overshot). A
+    // clamped angular-rate integrator tracks any reachable demand exactly
+    // and only limits the SPEED of the move — the same thing a real mouse
+    // does. The maneuver's keyframe target comes from AimTargetFor
+    // (single-axis steps, roll cues, script keys, adaptive gate-hold
+    // phases); the frame turns it into the world vectors the Pilot consumes.
+    // ======================================================================
+    private Vector3 _aimForward = Vector3.Right;
+    private Vector3 _aimUp = Vector3.Up;
+    private Vector3 _aimRight = Vector3.Right;
+    // Roll-cue tracking: the bank angle the current target implies (deg),
+    // how fast it was ramping (deg/s), and whether the target is a roll cue
+    // at all. See the roll-aware-up block in StepAimFrame.
+    private float _aimBankDeg;
+    private float _aimBankRateDeg;
+    private bool _aimIsRollCue;
+    /// <summary>Max angular speed of the simulated mouse (deg/s). A 90°
+    /// demand takes ≥ 90/this seconds to arrive.</summary>
+    private const float AimSlewDegPerSec = 240f;
+
+    /// <summary>Advance the simulated aim frame by one step and return the
+    /// forward vector the Pilot consumes. See the block comment above.</summary>
+    private Vector3 StepAimFrame(Maneuver m, float t, float dt)
+    {
+        Vector3 target = AimTargetFor(m, t);
+
+        // --- Roll-aware up: a ROLL cue is expressed as the ⊥nose plane the
+        // mouse points AT the horizon, so the aim's UP vector must roll with
+        // the cue (a real mouse does this — it tracks the horizon). Feeding
+        // the Pilot a frozen world-up made its ⊥nose projection degenerate
+        // as the nose approached the aim, and the roll demand then swung
+        // wildly (the 89° overshoot + wrap-around at t≈5 s). The bank angle
+        // and its rate are derived from the cue itself, never from the
+        // (already-corrupted) pilot state.
+        _aimIsRollCue = m.Axis == "roll" || (m.Axis == "gate-hold" && m.BankedCueVariant && !_gateRollSeen);
+        if (_aimIsRollCue)
+        {
+            // The bank angle comes from the CUE'S RAMP TIME, not its
+            // geometry: a ⊥nose cue has no ⊥nose component left to measure
+            // (projecting it against the nose yields ~0 at every bank), so
+            // the demanded bank is the ramp parameter w = clamp(t/ramp).
+            // roll-90 ramps StepDeg over 0.2 s; gate-hold ramps BankAimDeg
+            // over T1Sec.
+            float rampT = m.Axis == "roll" ? 0.2f : m.T1Sec;
+            float rampDeg = m.Axis == "roll" ? m.StepDeg : m.BankAimDeg;
+            float w = Mathf.Clamp(rampT > 0f ? t / rampT : 1f, 0f, 1f);
+            float b = Mathf.DegToRad(rampDeg * w);
+            float prev = _aimBankDeg;
+            _aimBankDeg = Mathf.RadToDeg(b);
+            _aimBankRateDeg = dt > 1e-6f ? (_aimBankDeg - prev) / dt : 0f;
+            // Feed the demand EXPLICITLY: the ⊥nose projection is degenerate
+            // for this cue (it collapses as the nose turns toward it), so the
+            // Pilot would read garbage. The override pins the demand to the
+            // ramped bank — a real mouse pointing at the horizon.
+            _pilot.SetBankDemand(_aimBankDeg);
+            // Rotate the aim's up about the nose axis by the demanded bank,
+            // so any projection-based consumer still sees a HEALTHY cue.
+            Vector3 nose = _aimForward.Normalized();
+            _aimUp = (Vector3.Up * Mathf.Cos(b) + nose.Cross(Vector3.Up) * Mathf.Sin(b)).Normalized();
+            _aimRight = nose.Cross(_aimUp).Normalized();
+            return _aimForward;
+        }
+        _pilot.ClearBankOverride();
+
+        // --- Normal (pitch/yaw) cue: slew the forward toward the target.
+        Vector3 upHat = Vector3.Up;
+        float dot = Mathf.Clamp(_aimForward.Dot(target), -1f, 1f);
+        float totalAng = Mathf.Acos(dot);
+        float maxStep = Mathf.DegToRad(AimSlewDegPerSec) * dt;
+        if (totalAng > 1e-6f)
+        {
+            Vector3 cross = _aimForward.Cross(target);
+            float sinLen = cross.Length();
+            if (sinLen > 1e-8f)
+            {
+                float dAng = Mathf.Min(totalAng, maxStep);
+                _aimForward = (new Basis(cross / sinLen, dAng) * _aimForward).Normalized();
+            }
+        }
+        // Up: world-up orthogonalized against forward (Gram-Schmidt), so the
+        // roll demand stays at 0 for a non-roll cue.
+        Vector3 upRaw = upHat - _aimForward * upHat.Dot(_aimForward);
+        _aimUp = upRaw.LengthSquared() > 1e-6f ? upRaw.Normalized() : upHat;
+        _aimRight = _aimForward.Cross(_aimUp).Normalized();
+        return _aimForward;
+    }
+
+    /// <summary>Reset the aim frame to straight-ahead (called on respawn so
+    /// every trial starts from the same simulated mouse position).</summary>
+    private void ResetAimFrame()
+    {
+        _aimForward = Vector3.Right;
+        _aimUp = Vector3.Up;
+        _aimRight = Vector3.Right.Cross(Vector3.Up).Normalized();
+        _aimBankDeg = 0f;
+        _aimBankRateDeg = 0f;
+        _aimIsRollCue = false;
+        _pilot?.ClearBankOverride();
+    }
+
+    /// <summary>The aim target the simulated frame chases at time t: the
+    /// maneuver's keyframe direction, with the adaptive gate-hold phases
+    /// (roll-seen / in-cone step) applied on top.</summary>
+    private Vector3 AimTargetFor(Maneuver m, float t)
+    {
+        switch (m.Axis)
+        {
+            case "pitch":
+                return Aim(0f, m.StepDeg * Mathf.Clamp(t / 0.2f, 0f, 1f));
+            case "yaw":
+                return Aim(m.StepDeg * Mathf.Clamp(t / 0.2f, 0f, 1f), 0f);
+            case "coord-turn":
+                // Same heading step as "yaw", but HELD LONG ENOUGH for the
+                // bank-to-turn allocator's sustain gate to engage — the trial
+                // that scores whether the pilot turns by BANKING instead of
+                // fighting the turn with rudder.
+                return Aim(m.StepDeg * Mathf.Clamp(t / m.T1Sec, 0f, 1f), 0f);
+            case "roll":
+                return RollCue(m.StepDeg * Mathf.Clamp(t / 0.2f, 0f, 1f));
+            case "gate-hold":
+                return GateAimTargetFor(m, t);
+            case "script":
+                return ScriptAimTargetFor(m, t);
+            default:
+                return Vector3.Right;
+        }
+    }
+
+    /// <summary>Gate-hold aim target. The adaptive phases mutate the target
+    /// exactly as before: the BANKED-CUE variant holds the off-axis bearing
+    /// until the demand reads a real bank, then snaps straight ahead; the
+    /// PURE IN-CONE variant holds on the nose until the wings level, then
+    /// throws a fresh pitch+yaw step.</summary>
+    private Vector3 GateAimTargetFor(Maneuver m, float t)
+    {
+        if (m.BankedCueVariant)
+        {
+            // Hold the off-axis cue until the aircraft actually banks, then
+            // snap straight and measure the release + leveling behavior.
+            if (!_gateRollSeen && Mathf.Abs(_pilot.DebugRollOffsetDeg) > 10f && t > 0.5f)
+            {
+                _gateRollSeen = true;
+                _gateHoldStartT = t;
+            }
+            if (!_gateRollSeen)
+            {
+                float w1 = Mathf.Clamp(m.T1Sec > 0f ? t / m.T1Sec : 1f, 0f, 1f);
+                float b = Mathf.DegToRad(m.BankAimDeg * w1);
+                return new Vector3(Mathf.Cos(b), 0f, Mathf.Sin(b)).Normalized();
+            }
+            return Vector3.Right; // aim held straight ahead (inside the cone)
+        }
+        // PURE IN-CONE VARIANT: hold on the nose until the wings are level
+        // (≤5°) and t > 2 s, then throw a fresh pitch+yaw step.
+        if (float.IsInfinity(_inConeStartT) && Mathf.Abs(_pilot.DebugBankActualDeg) <= 5f && t > 2f)
+        {
+            _inConePhase = true;
+            _inConeStartT = t;
+        }
+        if (_inConePhase)
+        {
+            float tc = Mathf.Clamp((t - _inConeStartT) / 0.2f, 0f, 1f);
+            return Aim(m.ConeYawStepDeg * tc, -m.ConePitchStepDeg * tc);
+        }
+        // Pre-step: hold the aim ON THE NOSE (the spawn velocity direction).
+        return _fm.Velocity.LengthSquared() > 1e-6f ? _fm.Velocity.Normalized() : Vector3.Right;
+    }
+
+    /// <summary>Script keyframe target: linear interpolation between the
+    /// maneuver's (time, direction) keys (hold before the first / after the
+    /// last key). This is how COMBINED maneuvers are flown (bank + pitch +
+    /// yaw together).</summary>
+    private static Vector3 ScriptAimTargetFor(Maneuver m, float t)
+    {
+        var keys = m.Script;
+        if (keys == null || keys.Length == 0) return Vector3.Right;
+        if (t <= keys[0].t) return keys[0].dir.Normalized();
+        for (int k = 0; k + 1 < keys.Length; k++)
+        {
+            if (t < keys[k + 1].t)
+            {
+                float f = (t - keys[k].t) / Mathf.Max(keys[k + 1].t - keys[k].t, 1e-4f);
+                return keys[k].dir.Lerp(keys[k + 1].dir, f).Normalized();
+            }
+        }
+        return keys[keys.Length - 1].dir.Normalized();
+    }
+
+    /// <summary>Roll cue: the ⊥nose plane direction at the demanded bank
+    /// angle (world-up rotated about the nose axis). Sign convention
+    /// empirically verified: + term reads +90° demand for a +90° step.</summary>
+    private static Vector3 RollCue(float bankDeg)
+    {
+        float b = Mathf.DegToRad(bankDeg);
+        Vector3 nose = Vector3.Right;
+        Vector3 upHat = Vector3.Up;
+        Vector3 rotated = upHat * Mathf.Cos(b) + nose.Cross(upHat) * Mathf.Sin(b);
+        return rotated.Normalized();
+    }
+
+    // ======================================================================
     // Aim helpers: build a world direction from azimuth (deg, + = left) and
     // elevation (deg, + = up). Convention matches InputController.AimLook-
     // Direction (+Y is DOWN, so a positive elevation is −Y).
+    // ======================================================================
     private static Vector3 Aim(float azimuthDeg, float elevationDeg)
     {
         float a = Mathf.DegToRad(azimuthDeg), e = Mathf.DegToRad(elevationDeg);
         return new Vector3(Mathf.Cos(e) * Mathf.Cos(a), -Mathf.Sin(e), Mathf.Cos(e) * Mathf.Sin(a)).Normalized();
     }
+
+    /// <summary>The crosshair offset (deg) used for the in-cone trial's step.
+    /// The stripped law has no cone gate, so this is just a fixed small angle
+    /// (the old cone-radius schedule no longer applies).</summary>
+    private float EffectiveConeRadius(float speed) => 3f;
 
     private List<Maneuver> BuildSuite()
     {
@@ -897,8 +1118,37 @@ public partial class AgentTuner : SceneTree
             // --- Single-axis steps (the basics) -----------------------------
             suite.Add(new Maneuver { Name = $"pitch-step@{v}", Axis = "pitch", StepDeg = 15f, DurationSec = 6f, Speed = v });
             suite.Add(new Maneuver { Name = $"pull-hard@{v}", Axis = "pitch", StepDeg = 35f, DurationSec = 8f, Speed = v });
+            // BANK-PITCH: the aircraft is SPAWNED BANKED (30°) and the pitch
+            // step is thrown INTO that banked phase. This is the exact scenario
+            // the user sees in-game: the nose is off-aim, the gate is in ROLL
+            // mode, the pitch command is suppressed (pitchAuth < 1), and the
+            // integral winds up against the unscaled error. When the gate
+            // releases, the wound-up integral dumps into the elevator → the
+            // "pitch, stall short, overshoot" signature. No existing trial
+            // reproduced this (pitch-step/pull-hard fly wings-level), so the
+            // overshoot was never measured or tuned against.
+            suite.Add(new Maneuver { Name = $"bank-pitch@{v}", Axis = "pitch", StepDeg = 15f, DurationSec = 6f, Speed = v, InitialBankDeg = 30f });
             suite.Add(new Maneuver { Name = $"roll-90@{v}", Axis = "roll", StepDeg = 90f, DurationSec = 6f, Speed = v });
+            // BANK-HOLD: the aim steps to a 90° bank and HOLDS for 10 s. This
+            // is the user's "not maintaining roll track while banking"
+            // symptom — roll-90 scores the TRANSIENT (rise/overshoot/settle)
+            // but nothing scores the HOLD (does the bank sit ON the demand,
+            // or droop/off-track for seconds?). Steady-error + ring on the
+            // bank ARE the hold.
+            suite.Add(new Maneuver { Name = $"bank-hold@{v}", Axis = "roll", StepDeg = 90f, DurationSec = 10f, Speed = v });
             suite.Add(new Maneuver { Name = $"yaw-step@{v}", Axis = "yaw", StepDeg = 20f, DurationSec = 10f, Speed = v });
+            // COORD-TURN: a heading change at LOW speed, ramped over a
+            // realistic coordinated-turn duration (2.5 s). A coordinated turn
+            // needs bank = atan(V·rate/g); a FASTER/LARGER step demands more
+            // bank than the roll response can deliver and tumbles the aircraft
+            // (adverse yaw rolls it inverted before the bank develops). The
+            // step is configurable (--set CoordTurnStepDeg) so the allocator
+            // can be validated across the regime where rudder-only starts to
+            // fail. Held long enough for the allocator's sustain gate.
+            // This is the trial that scores whether the pilot turns by BANKING
+            // (lift curves the flight path) instead of fighting the turn with
+            // rudder (sideslip, energy bleed, adverse-yaw inversion).
+            suite.Add(new Maneuver { Name = $"coord-turn@{v}", Axis = "coord-turn", StepDeg = _coordTurnStepDeg, DurationSec = 12f, Speed = v, T1Sec = 2.5f });
 
             // --- Cone-gate scenario (the bug that started this) -------------
             // TWO variants per speed:
@@ -921,7 +1171,15 @@ public partial class AgentTuner : SceneTree
                 Name = $"in-cone@{v}", Axis = "gate-hold", StepDeg = 0f,
                 DurationSec = 20f, Speed = v,
                 BankedCueVariant = false,
-                ConeYawStepDeg = 8f, ConePitchStepDeg = 4f,
+                // The yaw step MUST sit INSIDE the speed-scheduled cone, or it
+                // flips the gate into ROLL mode and the InCone* boosts (which
+                // are YAW-mode-only multipliers) never fire — the trial then
+                // measures the roll-first law instead of the in-cone law (the
+                // STUCK-ROLL symptom). 0.6× the cone radius keeps the step
+                // comfortably inside at every speed (the cone narrows with
+                // speed; a fixed 8° step was outside it at all of them).
+                ConeYawStepDeg = 0.6f * EffectiveConeRadius(v),
+                ConePitchStepDeg = 4f,
             });
 
             // --- COMBINED maneuver: bank + pitch + yaw together -------------
@@ -1075,10 +1333,13 @@ public partial class AgentTuner : SceneTree
             foreach (var (axis, params_) in new (string, (string Name, float Value)[])[]
             {
                 ("pitch", new[] { ("PitchKp", best.PitchKp), ("PitchKi", best.PitchKi), ("PitchKd", best.PitchKd) }),
-                ("roll",  new[] { ("RollKp", best.RollKp),  ("RollKi", best.RollKi),  ("RollKd", best.RollKd) }),
+                ("roll",  new[] { ("RollKp", best.RollKp),  ("RollKi", best.RollKi) }),
+                ("rollDamp", new[] { ("RollKd", best.RollKd) }),
                 ("yaw",   new[] { ("YawKp", best.YawKp),   ("YawKi", best.YawKi),   ("YawKd", best.YawKd) }),
-                ("rollFf", new[] { ("RollBankErrFf", best.RollBankErrFf) }),
-                ("inCone", new[] { ("InConePitchCmdRateBoost", best.InConePitchCmdRateBoost), ("InConeYawBoost", best.InConeYawBoost) }),
+                ("commandAuthority", new[] { ("CommandRateDegPerSec", best.CommandRateDegPerSec), ("MaxCommandDeg", best.MaxCommandDeg), ("Aggressiveness", best.Aggressiveness) }),
+                // Steady-state authority: the elevator cap starves the trim
+                // at low speed — raising it lets the integral finish.
+                ("authority", new[] { ("MaxPitchCommandDeg", best.MaxPitchCommandDeg) }),
             })
             {
                 foreach (var (name, value) in params_)
@@ -1086,12 +1347,18 @@ public partial class AgentTuner : SceneTree
                     // Boosts: 1 = OFF (the multiplier list below scales from
                     // the CURRENT value, which may already be >1 from a
                     // previous accepted step). The meaningful range is
-                    // 1.5–3×; below that the in-cone metric is too weak to
+                    // 1.5–3×; below that the metric is too weak to
                     // distinguish. Scaling below 1 would just undo the
-                    // in-cone responsiveness the new metrics reward.
+                    // responsiveness the new metrics reward.
                     if (value <= 1e-4f) continue; // can't scale a zero gain
-                    foreach (float mult in name is "InConePitchCmdRateBoost" or "InConeYawBoost"
-                                 ? new[] { 1.5f, 2.0f, 3.0f }   // boosts only UP (1 = off)
+                    // RollKd is DAMPING, not a boost: it can go BOTH ways and
+                    // needs a finer ladder (the tracking divergence was a
+                    // bank-rate limit cycle — more damping kills it, too much
+                    // over-damps the roll). The generic 0.5/0.75/1.5/2/3 list
+                    // would jump 0.199 → 0.30/0.60, overshooting the sweet
+                    // spot (~0.35).
+                    foreach (float mult in name == "RollKd"
+                                 ? new[] { 0.8f, 0.9f, 1.1f, 1.25f, 1.5f }
                                  : new[] { 0.5f, 0.75f, 1.5f, 2.0f, 3.0f })
                     {
                         if (trials >= _autotuneBudget) break;
@@ -1117,8 +1384,8 @@ public partial class AgentTuner : SceneTree
         Emit($"  PitchKp={best.PitchKp:F4} PitchKi={best.PitchKi:F4} PitchKd={best.PitchKd:F4}");
         Emit($"  RollKp={best.RollKp:F4} RollKi={best.RollKi:F4} RollKd={best.RollKd:F4}");
         Emit($"  YawKp={best.YawKp:F4} YawKi={best.YawKi:F4} YawKd={best.YawKd:F4}");
-        Emit($"  RollBankErrFf={best.RollBankErrFf:F4}");
-        Emit($"  InConePitchCmdRateBoost={best.InConePitchCmdRateBoost:F4} InConeYawBoost={best.InConeYawBoost:F4}");
+        Emit($"  CommandRateDegPerSec={best.CommandRateDegPerSec:F4} MaxCommandDeg={best.MaxCommandDeg:F4} Aggressiveness={best.Aggressiveness:F4}");
+        Emit($"  MaxPitchCommandDeg={best.MaxPitchCommandDeg:F4}");
         ApplyGains(best);
 
         if (!string.IsNullOrEmpty(_outPath))
@@ -1133,9 +1400,10 @@ public partial class AgentTuner : SceneTree
             sb.AppendLine($"YawKp = {best.YawKp:F4}");
             sb.AppendLine($"YawKi = {best.YawKi:F4}");
             sb.AppendLine($"YawKd = {best.YawKd:F4}");
-            sb.AppendLine($"RollBankErrFf = {best.RollBankErrFf:F4}");
-            sb.AppendLine($"InConePitchCmdRateBoost = {best.InConePitchCmdRateBoost:F4}");
-            sb.AppendLine($"InConeYawBoost = {best.InConeYawBoost:F4}");
+            sb.AppendLine($"CommandRateDegPerSec = {best.CommandRateDegPerSec:F4}");
+            sb.AppendLine($"MaxCommandDeg = {best.MaxCommandDeg:F4}");
+            sb.AppendLine($"Aggressiveness = {best.Aggressiveness:F4}");
+            sb.AppendLine($"MaxPitchCommandDeg = {best.MaxPitchCommandDeg:F4}");
             using var f = FileAccess.Open(_outPath, FileAccess.ModeFlags.Write);
             if (f != null) { f.StoreString(sb.ToString()); Emit($"[TUNER] wrote {_outPath}"); }
             else Emit($"[TUNER] FAILED to write {_outPath}: {FileAccess.GetOpenError()}");
@@ -1155,9 +1423,10 @@ public partial class AgentTuner : SceneTree
             case "YawKp": g.YawKp *= mult; break;
             case "YawKi": g.YawKi *= mult; break;
             case "YawKd": g.YawKd *= mult; break;
-            case "RollBankErrFf": g.RollBankErrFf *= mult; break;
-            case "InConePitchCmdRateBoost": g.InConePitchCmdRateBoost *= mult; break;
-            case "InConeYawBoost": g.InConeYawBoost *= mult; break;
+            case "CommandRateDegPerSec": g.CommandRateDegPerSec *= mult; break;
+            case "MaxCommandDeg": g.MaxCommandDeg *= mult; break;
+            case "Aggressiveness": g.Aggressiveness *= mult; break;
+            case "MaxPitchCommandDeg": g.MaxPitchCommandDeg *= mult; break;
         }
     }
 

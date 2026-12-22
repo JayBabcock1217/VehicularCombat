@@ -298,6 +298,20 @@ RollAngularDamping = 2.0
 YawStiffness = 0.5
 YawRateDampingRatio = 0.5
 RudderDirectMoment = 2.0
+PitchKp = 0.9
+PitchKi = 0.75
+PitchKd = 0.0948
+RollKp = 0.1026
+RollKi = 0.05
+RollKd = 0.2362
+RollFeedforward = 0.3375
+YawKp = 0.9
+YawKi = 0.6327
+YawKd = 0.1688
+MaxCommandDeg = 45.0
+MaxPitchCommandDeg = 12.0
+CommandRateDegPerSec = 60.0
+Aggressiveness = 1.0
 
 [node name="F-5E" parent="." index="1" unique_id=142024837 instance=ExtResource("2_md373")]
 
@@ -405,24 +419,12 @@ mesh = SubResource("SphereMesh_pti37")
 
 [node name="Pilot" type="Node3D" parent="." index="8" unique_id=1463220739]
 script = ExtResource("8_32mpn")
-PitchKp = 0.9
-PitchKi = 0.75
-PitchKd = 0.0948
-RollKp = 0.0304
-RollKi = 0.0
-RollKd = 0.2362
-RollBankErrFf = 0.3375
-YawKp = 0.9
-YawKi = 0.4218
-MaxCommandDeg = 45.0
-MaxPitchCommandDeg = 8.0
 CrosshairTexture = ExtResource("9_vwvod")
 HeadingTexture = ExtResource("10_usjjd")
 CrosshairScale = 0.25
 HeadingScale = 0.25
 PivotUp = 5.0
-CommandRateDegPerSec = 60.0
-InConePitchCmdRateBoost = 1.5
+ConeEntryResyncOnExpiry = true
 Stats = SubResource("Resource_0t55w")
 metadata/_custom_type_script = "uid://bry7wi3sgg024"
 

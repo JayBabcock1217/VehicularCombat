@@ -78,7 +78,7 @@ public partial class GateProbeDriver : Node
         {
             _printTimer = 0f;
             GD.Print($"[GATE t={_t:F1}s] lateralErr={_pilot.DebugYawOffsetDeg,7:F1}° bank={_pilot.DebugBankActualDeg,7:F1}° " +
-                     $"bankTarget={_pilot.DebugBankTargetDeg,7:F1}° mode={(_pilot.DebugTurnModeWeight > 0.5f ? "ROLL" : "YAW")} spd={_fm.Velocity.Length():F0}");
+                     $"demand={_pilot.DebugRollOffsetDeg,7:F1}° spd={_fm.Velocity.Length():F0}");
         }
 
         var v = _fm.Velocity;
@@ -86,7 +86,9 @@ public partial class GateProbeDriver : Node
         if (float.IsNaN(v.X) || float.IsNaN(v.Y) || float.IsNaN(v.Z) || float.IsNaN(eul.Z))
             _hasNaN = true;
 
-        bool inRoll = _pilot.DebugTurnModeWeight > 0.5f;
+        // No cone gate: the roll PID tracks the aim's bank projection, so
+        // "in roll" = the demand reads a significant bank cue.
+        bool inRoll = Mathf.Abs(_pilot.DebugRollOffsetDeg) > 10f;
         if (_t >= BankPhaseEndSec)
         {
             if (inRoll) _sawRollMode = true;

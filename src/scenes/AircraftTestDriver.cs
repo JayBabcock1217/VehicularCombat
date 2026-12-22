@@ -46,6 +46,11 @@ public partial class AircraftTestDriver : Node
     /// <summary>Debug beams: start visible? (F9 still toggles at runtime).</summary>
     [Export] public bool DebugBeamsVisible { get; set; } = true;
 
+    /// <summary>Pitch-command log rate in Hz (0 = off). When &gt;0 the Pilot
+    /// logs every computed pitch command (raw PID output, applied authority,
+    /// slew-limited command, driving error) to the console.</summary>
+    [Export] public float PitchLogHz { get; set; } = 0f;
+
     private InputController _input;
     private CameraRig _camera;
     private Node3D _plane;
@@ -232,6 +237,8 @@ public partial class AircraftTestDriver : Node
         }
         if (_pilot == null)
             GD.PushWarning("AircraftTest: scene has no Pilot — the mouse will not steer the aircraft.");
+        else if (PitchLogHz > 0f)
+            _pilot.PitchLogHz = PitchLogHz;
 
         _camera.SetTarget(_plane);
         GD.Print($"AircraftTest: spawned '{_plane.Name}' at pos={SpawnPosition}, vel={SpawnVelocity}, throttle={InitialThrottle:F2}");
@@ -280,13 +287,12 @@ public partial class AircraftTestDriver : Node
                 ? $"pitch {_pilot.LastPitchCmdDeg:F1}°  roll {_pilot.LastRollCmdDeg:F1}°  yaw {_pilot.LastYawCmdDeg:F1}°"
                 : "idle (ESC to capture mouse)";
 
-        // PILOT INNER-STATE debug: per-axis errors vs actuals and the turn-mode
-        // gate — everything needed to SEE why the nose is where it is.
+        // PILOT INNER-STATE debug: per-axis errors vs actuals — everything
+        // needed to SEE why the nose is where it is.
         string dbg = _pilot == null ? ""
             : $"  |  pErr {_pilot.DebugPitchOffsetDeg:F1}° act {_pilot.DebugPitchActualDeg:F1}°  " +
-              $"bank tgt {_pilot.DebugRollTargetDeg:F1}° act {_pilot.DebugBankActualDeg:F1}°  " +
+              $"bank act {_pilot.DebugBankActualDeg:F1}°  " +
               $"yErr {_pilot.DebugYawOffsetDeg:F1}°  " +
-              $"mode {( _pilot.DebugTurnModeWeight > 0.5f ? "ROLL" : "YAW")} ({_pilot.DebugTurnModeWeight:F2})  " +
               $"rates p{_pilot.DebugPitchRateDegPerSec:F1} b{_pilot.DebugBankRateDegPerSec:F1}°/s";
 
         _telemetry.Text =

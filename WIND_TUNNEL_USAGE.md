@@ -1,5 +1,12 @@
 # Wind Tunnel PID Auto-Tuner
 
+> **⚠ STALE DOCUMENT (2026-12-18):** the files this page describes
+> (`pid_tuner.tscn`, `PidTunerDriver.cs`, `SceneGainPatcher.cs`) do not exist
+> in this repository. The tuning tool that actually works is
+> **`src/scenes/AgentTuner.cs`** (headless, deterministic): see
+> **`docs/PILOT_TUNING.md`** §4/§7 for the current workflow and results.
+> The text below is kept for historical reference only.
+
 The wind tunnel is an offline, scene-agnostic PID auto-tuner that works on ANY aircraft scene you throw at it. It combines three industrial-standard methods:
 
 1. **Relay feedback identification** (Åström–Hägglund auto-tune) — the method inside commercial PID boxes, Betaflight, and ArduPilot

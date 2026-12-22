@@ -1,0 +1,19 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://8dj4jpp660xd"
+
+[deps]
+
+files=["res://docs/tuning-evidence/f5e/compare.score.translation", "res://docs/tuning-evidence/f5e/compare.score.translation", "res://docs/tuning-evidence/f5e/compare.score.translation", "res://docs/tuning-evidence/f5e/compare.ss.translation", "res://docs/tuning-evidence/f5e/compare.ss.translation", "res://docs/tuning-evidence/f5e/compare.over.translation", "res://docs/tuning-evidence/f5e/compare.over.translation", "res://docs/tuning-evidence/f5e/compare.ring.translation", "res://docs/tuning-evidence/f5e/compare.ring.translation", "res://docs/tuning-evidence/f5e/compare.g.translation", "res://docs/tuning-evidence/f5e/compare.g.translation", "res://docs/tuning-evidence/f5e/compare.rise.translation", "res://docs/tuning-evidence/f5e/compare.rise.translation"]
+
+source_file="res://docs/tuning-evidence/f5e/compare.csv"
+dest_files=["res://docs/tuning-evidence/f5e/compare.score.translation", "res://docs/tuning-evidence/f5e/compare.score.translation", "res://docs/tuning-evidence/f5e/compare.score.translation", "res://docs/tuning-evidence/f5e/compare.ss.translation", "res://docs/tuning-evidence/f5e/compare.ss.translation", "res://docs/tuning-evidence/f5e/compare.over.translation", "res://docs/tuning-evidence/f5e/compare.over.translation", "res://docs/tuning-evidence/f5e/compare.ring.translation", "res://docs/tuning-evidence/f5e/compare.ring.translation", "res://docs/tuning-evidence/f5e/compare.g.translation", "res://docs/tuning-evidence/f5e/compare.g.translation", "res://docs/tuning-evidence/f5e/compare.rise.translation", "res://docs/tuning-evidence/f5e/compare.rise.translation"]
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true

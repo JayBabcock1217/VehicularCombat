@@ -65,7 +65,7 @@ public partial class GateDiagDriver : Node
             _printTimer = 0f;
             // Only log around the cone-entry window (t >= 7s) to keep it readable.
             if (_t >= BankPhaseEndSec - 1f)
-                GD.Print($"[GATEDIAG t={_t:F2}s] mode={(_pilot.DebugTurnModeWeight > 0.5f ? "ROLL" : "YAW")} latErr={_pilot.DebugYawOffsetDeg,7:F1}° bank={_pilot.DebugBankActualDeg,7:F1}° bankTarget={_pilot.DebugBankTargetDeg,7:F1}° demand={_pilot.DebugBankDemandDeg,7:F1}° spd={_fm.Velocity.Length():F0}");
+                GD.Print($"[GATEDIAG t={_t:F2}s] latErr={_pilot.DebugYawOffsetDeg,7:F1}° bank={_pilot.DebugBankActualDeg,7:F1}° demand={_pilot.DebugRollOffsetDeg,7:F1}° spd={_fm.Velocity.Length():F0}");
         }
 
         if (_t >= DurationSec) GetTree().Quit(0);

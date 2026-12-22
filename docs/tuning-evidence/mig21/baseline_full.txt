@@ -1,0 +1,37 @@
+  pitch-step@100     score=  2.129  rise=2.60s  over= 0.00°  settle=2.80s  ss= 0.64°  ring= 0.84°  G= 2.3
+  pull-hard@100      score=  2.575  rise=2.95s  over= 0.00°  settle=3.83s  ss= 2.88°  ring= 4.09°  G= 3.6
+  roll-90@100        score=  3.000  rise=2.02s  over= 0.00°  settle=∞  ss=15.78°  ring=18.29°  G= 2.2
+  yaw-step@100       score=  1.036  rise=0.02s  over= 0.00°  settle=4.18s  ss= 0.14°  ring= 0.15°  G= 2.7
+  gate-hold@100      score=  0.078  gate=RELEASED  reRollFlips=0  maxBankAfterRelease=   6.8°  steadyBank=   0.1°  level=0.02s  bankAtRelease=0.0°  inCone(yawArr=∞ pitchArr=∞ ring= 0.0°)
+  in-cone@100        score=  0.943  gate=STUCK-ROLL  reRollFlips=0  maxBankAfterRelease=   0.0°  steadyBank=   0.0°  level=∞  bankAtRelease=0.0°  inCone(yawArr=0.35s pitchArr=4.72s ring= 0.0°)
+  combined@100       score=  0.337  rise=∞  over= 0.00°  settle=∞  ss= 0.96°  ring= 0.72°  G= 2.7
+  reversal@100       score=  0.062  rise=∞  over= 0.00°  settle=∞  ss= 0.11°  ring= 0.20°  G= 2.7
+  tracking@100       score=  0.954  rise=∞  over= 0.00°  settle=∞  ss= 1.79°  ring= 2.98°  G= 2.0
+  pitch-step@200     score=  2.038  rise=2.52s  over= 0.00°  settle=2.82s  ss= 0.19°  ring= 0.42°  G= 4.3
+  pull-hard@200      score=  2.239  rise=2.20s  over= 0.00°  settle=3.25s  ss= 1.19°  ring= 1.57°  G= 9.3
+  roll-90@200        score=  2.658  rise=1.32s  over= 0.00°  settle=∞  ss=21.19°  ring=23.31°  G= 8.1
+  yaw-step@200       score=  1.062  rise=0.02s  over= 0.00°  settle=2.95s  ss= 0.27°  ring= 0.63°  G= 4.7
+  gate-hold@200      score=  0.551  gate=RELEASED  reRollFlips=0  maxBankAfterRelease=  49.6°  steadyBank=   0.0°  level=0.02s  bankAtRelease=0.0°  inCone(yawArr=∞ pitchArr=∞ ring= 0.0°)
+  in-cone@200        score=  0.355  gate=STUCK-ROLL  reRollFlips=0  maxBankAfterRelease=   0.0°  steadyBank=   0.0°  level=∞  bankAtRelease=0.0°  inCone(yawArr=0.28s pitchArr=0.57s ring= 0.0°)
+  combined@200       score=  0.098  rise=∞  over= 0.00°  settle=∞  ss= 0.22°  ring= 0.27°  G= 1.6
+  reversal@200       score=  0.088  rise=∞  over= 0.00°  settle=∞  ss= 0.23°  ring= 0.21°  G= 2.2
+  tracking@200       score=  0.221  rise=∞  over= 0.00°  settle=∞  ss= 0.46°  ring= 0.64°  G= 2.0
+  pitch-step@300     score=  2.043  rise=2.62s  over= 0.26°  settle=2.92s  ss= 0.09°  ring= 0.26°  G= 9.9
+  pull-hard@300      score=  2.024  rise=3.65s  over= 0.05°  settle=4.83s  ss= 0.10°  ring= 0.25°  G=13.3
+  roll-90@300        score=  2.308  rise=0.62s  over= 0.00°  settle=∞  ss=69.44°  ring=89.93°  G=13.4
+  yaw-step@300       score=  1.014  rise=0.02s  over= 0.00°  settle=3.12s  ss= 0.03°  ring= 0.03°  G= 7.2
+  gate-hold@300      score=  1.000  gate=RELEASED  reRollFlips=0  maxBankAfterRelease= 178.9°  steadyBank=   0.0°  level=10.87s  bankAtRelease=0.0°  inCone(yawArr=∞ pitchArr=∞ ring= 0.0°)
+  in-cone@300        score=  0.094  gate=STUCK-ROLL  reRollFlips=0  maxBankAfterRelease=   0.0°  steadyBank=   0.0°  level=∞  bankAtRelease=0.0°  inCone(yawArr=0.00s pitchArr=0.75s ring= 0.0°)
+  combined@300       score=  0.010  rise=∞  over= 0.00°  settle=∞  ss= 0.03°  ring= 0.02°  G= 2.8
+  pitch-step@400     score=  2.076  rise=2.67s  over= 0.49°  settle=3.07s  ss= 0.14°  ring= 0.49°  G=11.9
+  pull-hard@400      score=  2.057  rise=4.37s  over= 0.24°  settle=5.40s  ss= 0.17°  ring= 0.24°  G=19.1
+  roll-90@400        score=  3.200  rise=0.40s  over=59.51°  settle=∞  ss=45.87°  ring=89.86°  G=13.7
+  yaw-step@400       score=  1.184  rise=0.02s  over= 0.00°  settle=3.42s  ss= 0.88°  ring= 2.50°  G= 7.6
+  gate-hold@400      score=  1.001  gate=RELEASED  reRollFlips=0  maxBankAfterRelease= 178.1°  steadyBank=   0.0°  level=13.22s  bankAtRelease=0.0°  inCone(yawArr=∞ pitchArr=∞ ring= 0.0°)
+  in-cone@400        score=  0.109  gate=STUCK-ROLL  reRollFlips=0  maxBankAfterRelease=   0.0°  steadyBank=   0.0°  level=∞  bankAtRelease=0.0°  inCone(yawArr=0.00s pitchArr=0.87s ring= 0.0°)
+  combined@400       score=  0.008  rise=∞  over= 0.00°  settle=∞  ss= 0.02°  ring= 0.02°  G= 6.2
+  stability@100      score=  2.000  rise=∞  over= 0.00°  settle=∞  ss= 0.00°  ring= 0.00°  G= 1.7
+  stability@200      score=  2.000  rise=∞  over= 0.00°  settle=∞  ss= 0.00°  ring= 0.00°  G= 1.7
+  stability@300      score=  2.000  rise=∞  over= 0.00°  settle=∞  ss= 0.00°  ring= 0.00°  G= 2.8
+  stability@400      score=  2.000  rise=∞  over= 0.00°  settle=∞  ss= 0.00°  ring= 0.00°  G= 6.3
+  TOTAL score = 46.552

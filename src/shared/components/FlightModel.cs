@@ -183,6 +183,76 @@ public partial class FlightModel : Node3D
     /// the airframe actually needs to achieve a commanded yaw rate.</summary>
     public float YawInertia => _iyy;
 
+    // ======================================================================
+    // TUNING CONFIG — the aircraft-specific half of the control law.
+    // The Pilot ADOPTS these once at startup (SyncFromFlightModel), so the
+    // Pilot component itself carries NO aircraft-specific values and behaves
+    // identically on every airframe. NaN = "not set" → the Pilot keeps its
+    // own code default / scene value.
+    // ======================================================================
+
+    /// <summary>PID gains (deg of surface per deg of error; Kd per deg/s).</summary>
+    [Export] public float PitchKp { get; set; } = float.NaN;
+    [Export] public float PitchKi { get; set; } = float.NaN;
+    [Export] public float PitchKd { get; set; } = float.NaN;
+
+    /// <summary>Roll feedforward (deg of aileron per deg of bank error). Pure
+    /// feedback is painfully slow — the command only grows as the error is
+    /// chased — and the tuned RollKp is deliberately small (a big P term
+    /// oscillates the roll axis), so this term carries the roll AUTHORITY:
+    /// aileron proportional to the bank error itself, signed toward the
+    /// error, with the PID trimming the arrival. 0 = off (pure feedback).</summary>
+    [Export] public float RollFeedforward { get; set; } = float.NaN;
+    [Export] public float RollKp { get; set; } = float.NaN;
+    [Export] public float RollKi { get; set; } = float.NaN;
+    [Export] public float RollKd { get; set; } = float.NaN;
+    [Export] public float YawKp { get; set; } = float.NaN;
+    [Export] public float YawKi { get; set; } = float.NaN;
+    [Export] public float YawKd { get; set; } = float.NaN;
+
+    /// <summary>Hard clamp on each axis's surface command (deg).</summary>
+    [Export] public float MaxCommandDeg { get; set; } = float.NaN;
+    /// <summary>Separate pitch command ceiling (deg). 0 = use MaxCommandDeg.</summary>
+    [Export] public float MaxPitchCommandDeg { get; set; } = float.NaN;
+
+    /// <summary>Command slew rate (deg/s) — how fast the pilot may move the
+    /// surfaces; sized against the airframe's actual servo authority.</summary>
+    [Export] public float CommandRateDegPerSec { get; set; } = float.NaN;
+
+    /// <summary>GLOBAL AGGRESSIVENESS KNOB: multiplier on every command slew
+    /// rate (pitch/roll/yaw + in-cone boosts). 1 = the tuned baseline; &gt;1 =
+    /// snappier, &lt;1 = lazier. Rate limits, not gains — the divergence-safe
+    /// lever. See Pilot.Aggressiveness.</summary>
+    [Export] public float Aggressiveness { get; set; } = float.NaN;
+
+    /// <summary>Copy any NON-NaN tuning config from this FlightModel onto the
+    /// rig's Pilot. Called once at startup (Pilot.SyncFromFlightModel) so the
+    /// Pilot node itself stays aircraft-agnostic.</summary>
+    internal void AdoptTuningInto(Pilot pilot)
+    {
+        if (pilot == null) return;
+        if (!float.IsNaN(PitchKp)) pilot.PitchKp = PitchKp;
+        if (!float.IsNaN(PitchKi)) pilot.PitchKi = PitchKi;
+        if (!float.IsNaN(PitchKd)) pilot.PitchKd = PitchKd;
+        if (!float.IsNaN(RollKp)) pilot.RollKp = RollKp;
+        if (!float.IsNaN(RollKi)) pilot.RollKi = RollKi;
+        if (!float.IsNaN(RollKd)) pilot.RollKd = RollKd;
+        if (!float.IsNaN(RollFeedforward)) pilot.RollFeedforward = RollFeedforward;
+        if (!float.IsNaN(YawKp)) pilot.YawKp = YawKp;
+        if (!float.IsNaN(YawKi)) pilot.YawKi = YawKi;
+        if (!float.IsNaN(YawKd)) pilot.YawKd = YawKd;
+        if (!float.IsNaN(MaxCommandDeg)) pilot.MaxCommandDeg = MaxCommandDeg;
+        if (!float.IsNaN(MaxPitchCommandDeg)) pilot.MaxPitchCommandDeg = MaxPitchCommandDeg;
+        if (!float.IsNaN(CommandRateDegPerSec)) pilot.CommandRateDegPerSec = CommandRateDegPerSec;
+        // Aggressiveness MULTIPLIES onto the Pilot's own value (it is NOT a
+        // replace like every other tuning value): the Pilot node's scene value
+        // is the base the designer edits and it always survives; a FlightModel
+        // value acts as an extra multiplier on top (NaN = 1 = no effect). This
+        // is why editing the Pilot node's Aggressiveness takes effect — the old
+        // replace semantics let a FlightModel value silently clobber it.
+        if (!float.IsNaN(Aggressiveness)) pilot.Aggressiveness *= Aggressiveness;
+    }
+
     public override void _Ready()
     {
         _rig = GetParent() as AirplaneRig;
